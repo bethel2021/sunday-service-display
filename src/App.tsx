@@ -201,6 +201,7 @@ export default function App() {
 
   const updateProfile = useCallback(
     (partial: Partial<ChurchProfile>) => {
+      if (!authUserRef.current || !isAdminRef.current) return;
       commitState((prev) => ({
         ...prev,
         profile: {...prev.profile, ...partial},
@@ -211,7 +212,7 @@ export default function App() {
 
   const selectSession = useCallback(
     (id: string) => {
-      commitState((prev) => ({...prev, activeSessionId: id}));
+      commitState((prev) => ({...prev, activeSessionId: id}), !authUserRef.current || !isAdminRef.current);
       setSpotlightPage(0);
       setPagedProgress(0);
       scrollPosRef.current = 0;
@@ -224,6 +225,7 @@ export default function App() {
 
   const updateSession = useCallback(
     (sessionId: string, updater: (s: ServiceSession) => ServiceSession) => {
+      if (!authUserRef.current || !isAdminRef.current) return;
       commitState((prev) => ({
         ...prev,
         sessions: prev.sessions.map((s) => (s.id === sessionId ? updater(s) : s)),
@@ -234,6 +236,7 @@ export default function App() {
 
   const addSession = useCallback(
     (name: string) => {
+      if (!authUserRef.current || !isAdminRef.current) return;
       const id = createId('session');
       const newSession: ServiceSession = {
         id,
@@ -272,6 +275,7 @@ export default function App() {
 
   const duplicateSession = useCallback(
     (sessionId: string) => {
+      if (!authUserRef.current || !isAdminRef.current) return;
       const source = sessions.find((s) => s.id === sessionId);
       if (!source) return;
       const copy: ServiceSession = {
@@ -290,6 +294,7 @@ export default function App() {
 
   const deleteSession = useCallback(
     (sessionId: string) => {
+      if (!authUserRef.current || !isAdminRef.current) return;
       commitState((prev) => {
         if (prev.sessions.length <= 1) return prev;
         const remaining = prev.sessions.filter((s) => s.id !== sessionId);
@@ -1103,8 +1108,14 @@ export default function App() {
         onAddSession={addSession}
         onDuplicateSession={duplicateSession}
         onDeleteSession={deleteSession}
-        onImportState={(next) => commitState(() => next)}
-        onResetDefault={() => commitState(() => ({...DEFAULT_APP_STATE, updatedAt: Date.now()}))}
+        onImportState={(next) => {
+          if (!authUserRef.current || !isAdminRef.current) return;
+          commitState(() => next);
+        }}
+        onResetDefault={() => {
+          if (!authUserRef.current || !isAdminRef.current) return;
+          commitState(() => ({...DEFAULT_APP_STATE, updatedAt: Date.now()}));
+        }}
         theme={theme}
         accent={accent}
         roomId={roomId}

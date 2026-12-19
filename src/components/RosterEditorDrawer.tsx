@@ -9,6 +9,7 @@ import {
   Copy,
   Download,
   FileSpreadsheet,
+  Lock,
   LogIn,
   LogOut,
   Plus,
@@ -119,12 +120,15 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
     border: `1px solid ${theme.border}`,
   };
 
+  const canEdit = Boolean(authUser && isAdmin);
+
   const showToast = (msg: string) => {
     setFeedback(msg);
     setTimeout(() => setFeedback(null), 2600);
   };
 
   const mutateGroups = (fn: (groups: MinistryGroup[]) => MinistryGroup[]) => {
+    if (!canEdit) return;
     onUpdateSession(activeSession.id, (s) => ({
       ...s,
       groups: fn(s.groups),
@@ -234,6 +238,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
   };
 
   const handleImportJson = (event: React.ChangeEvent<HTMLInputElement>) => {
+    if (!canEdit) return;
     const file = event.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
@@ -526,13 +531,14 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className="flex-1 py-2 text-sm font-medium rounded-md whitespace-nowrap cursor-pointer transition-colors"
+                className="flex-1 py-2 text-sm font-medium rounded-md whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5"
                 style={{
                   backgroundColor: active ? accent : subtleBg,
                   color: active ? theme.accentTextOnFill : theme.textSecondary,
                 }}
               >
-                {tab.label}
+                {!canEdit && <Lock className="w-3.5 h-3.5 opacity-80 shrink-0" />}
+                <span>{tab.label}</span>
               </button>
             );
           })}
@@ -540,7 +546,80 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto roster-scroll px-6 py-5 space-y-5">
-          {activeTab === 'roster' && (
+          {!canEdit ? (
+            <div className="min-h-[340px] flex flex-col items-center justify-center text-center px-4 py-10 space-y-4">
+              <div
+                className="w-12 h-12 rounded-full flex items-center justify-center"
+                style={{backgroundColor: subtleBg, border: `1px solid ${theme.border}`, color: accent}}
+              >
+                <Lock className="w-5 h-5" />
+              </div>
+
+              {!authUser ? (
+                <>
+                  <div className="space-y-1.5 max-w-sm">
+                    <h3 className="text-base font-semibold">需登录管理账号后才能修改</h3>
+                    <p className="text-xs leading-relaxed" style={{color: theme.textSecondary}}>
+                      「事工与名单」「堂次与公告」「云端与投屏」仅对授权管理员开放编辑。登录后修改将自动实时同步至所有终端大屏。
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    onClick={handleSignInClick}
+                    className="px-5 py-2.5 rounded-lg text-sm font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                    style={{backgroundColor: accent, color: theme.accentTextOnFill}}
+                  >
+                    <LogIn className="w-4 h-4" />
+                    <span>{authBusy ? '登录中…' : '使用管理员账号登录'}</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="space-y-1.5 max-w-sm">
+                    <h3 className="text-base font-semibold">当前账号无管理权限</h3>
+                    <p className="text-xs leading-relaxed" style={{color: theme.textSecondary}}>
+                      您当前登录的账号仅具有查看权限，无法修改「事工与名单」「堂次与公告」「云端与投屏」。请将下方 UID 发送给教会主管理员进行授权，或切换管理员账号登录。
+                    </p>
+                  </div>
+                  <div className="w-full max-w-sm flex items-center gap-2 pt-1">
+                    <code
+                      className="flex-1 px-2.5 py-2 text-xs rounded truncate select-all text-left"
+                      style={inputStyle}
+                    >
+                      {authUser.uid}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={handleCopyUid}
+                      className="px-3 py-2 text-xs font-medium rounded cursor-pointer whitespace-nowrap"
+                      style={{
+                        backgroundColor: subtleBg,
+                        border: `1px solid ${theme.border}`,
+                        color: theme.textPrimary,
+                      }}
+                    >
+                      {copiedUid ? '已复制' : '复制 UID'}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onSignOut();
+                      showToast('已退出当前账号');
+                    }}
+                    className="px-4 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                    style={{color: theme.textSecondary, border: `1px solid ${theme.border}`}}
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>切换账号</span>
+                  </button>
+                </>
+              )}
+            </div>
+          ) : (
+            <>
+              {activeTab === 'roster' && (
             <>
               {/* Active session selector & search */}
               <div className="space-y-3">
@@ -1332,6 +1411,8 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                   </div>
                 )}
               </section>
+            </>
+          )}
             </>
           )}
         </div>
