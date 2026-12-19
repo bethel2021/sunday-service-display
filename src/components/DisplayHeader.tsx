@@ -14,19 +14,11 @@ interface DisplayHeaderProps {
   tickerPaused: boolean;
 }
 
-function formatClock(date: Date): {time: string; dateStr: string; weekday: string} {
+function formatClock(date: Date): string {
   const hours = String(date.getHours()).padStart(2, '0');
   const minutes = String(date.getMinutes()).padStart(2, '0');
   const seconds = String(date.getSeconds()).padStart(2, '0');
-  const year = date.getFullYear();
-  const month = date.getMonth() + 1;
-  const day = date.getDate();
-  const weekdays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
-  return {
-    time: `${hours}:${minutes}:${seconds}`,
-    dateStr: `${year}年${month}月${day}日`,
-    weekday: weekdays[date.getDay()],
-  };
+  return `${hours}:${minutes}:${seconds}`;
 }
 
 export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
@@ -40,7 +32,7 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
   now,
   tickerPaused,
 }) => {
-  const {time, dateStr, weekday} = formatClock(now);
+  const time = formatClock(now);
   const titleFontClass = settings.fontStyle === 'serif' ? 'font-display-serif' : 'font-display-sans';
   const scale = settings.fontScale;
 
@@ -113,12 +105,6 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
                   }}
                 >
                   {time}
-                </div>
-                <div
-                  className="tabular-nums text-xs md:text-sm mt-1.5 tracking-wide"
-                  style={{color: theme.textMuted}}
-                >
-                  {dateStr} · {weekday}
                 </div>
               </div>
             )}
