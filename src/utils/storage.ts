@@ -1,7 +1,7 @@
 import {DEFAULT_APP_STATE, DEFAULT_SETTINGS, SANCTUARY_BACKDROP_URL} from '../data/defaults';
 import {AppState, ServiceSession} from '../types/roster';
 
-export const STORAGE_KEY = 'sunday_ministry_display_v6';
+export const STORAGE_KEY = 'sunday_ministry_display_v7';
 export const SYNC_CHANNEL_NAME = 'sunday_ministry_display_sync_v1';
 
 export function createId(prefix: string): string {

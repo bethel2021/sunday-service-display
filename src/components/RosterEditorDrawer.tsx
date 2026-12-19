@@ -1023,20 +1023,6 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
-                      场次名称
-                    </label>
-                    <input
-                      type="text"
-                      value={activeSession.name}
-                      onChange={(e) =>
-                        onUpdateSession(activeSession.id, (s) => ({...s, name: e.target.value}))
-                      }
-                      className="w-full px-3 py-2 text-sm rounded-md outline-none"
-                      style={inputStyle}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
                       聚会时间
                     </label>
                     <input
@@ -1063,23 +1049,6 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                         onUpdateSession(activeSession.id, (s) => ({
                           ...s,
                           dateLabel: e.target.value,
-                        }))
-                      }
-                      className="w-full px-3 py-2 text-sm rounded-md outline-none"
-                      style={inputStyle}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
-                      聚会地点
-                    </label>
-                    <input
-                      type="text"
-                      value={activeSession.location}
-                      onChange={(e) =>
-                        onUpdateSession(activeSession.id, (s) => ({
-                          ...s,
-                          location: e.target.value,
                         }))
                       }
                       className="w-full px-3 py-2 text-sm rounded-md outline-none"

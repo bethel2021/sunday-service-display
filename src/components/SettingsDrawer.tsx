@@ -805,7 +805,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               {settings.showTicker && (
                 <section className="space-y-3 pt-2" style={{borderTop: `1px solid ${theme.border}`}}>
                   <div className="flex items-center justify-between">
-                    <span className="text-sm font-medium">底部公告条周期</span>
+                    <span className="text-sm font-medium">公告条周期</span>
                     <span className="tabular-nums text-sm font-medium" style={{color: theme.textSecondary}}>
                       {settings.tickerSpeed} 秒 / 轮
                     </span>
