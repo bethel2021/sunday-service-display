@@ -17,7 +17,7 @@ import {
   SlidersHorizontal,
   Users,
 } from 'lucide-react';
-import {BroadcastListView} from './components/BroadcastListView';
+import {BroadcastListHeader, BroadcastListView} from './components/BroadcastListView';
 import {DisplayHeader} from './components/DisplayHeader';
 import {MinistryGroupCard} from './components/MinistryGroupCard';
 import {RosterEditorDrawer} from './components/RosterEditorDrawer';
@@ -736,6 +736,7 @@ export default function App() {
             theme={theme}
             accent={accent}
             settings={settings}
+            hideHeader
           />
         </div>
       );
@@ -807,6 +808,16 @@ export default function App() {
         tickerPaused={tickerPaused}
       />
 
+      {/* Locked category & column headers above the scroll container in list mode */}
+      {settings.layoutMode === 'list' && (
+        <BroadcastListHeader
+          groups={activeSession.groups}
+          theme={theme}
+          accent={accent}
+          settings={settings}
+        />
+      )}
+
       {/* Main scrolling / spotlight stage */}
       <main
         ref={scrollContainerRef}
@@ -821,7 +832,9 @@ export default function App() {
             : 'roster-scroll'
         } ${
           settings.showScrollFade && settings.layoutMode !== 'spotlight' && canAutoScroll
-            ? 'scroll-fade-mask'
+            ? settings.layoutMode === 'list'
+              ? 'scroll-fade-bottom-mask'
+              : 'scroll-fade-mask'
             : ''
         }`}
       >
@@ -940,7 +953,7 @@ export default function App() {
               )}
             </div>
           ) : (
-            <div className="py-7 md:py-8">
+            <div className={settings.layoutMode === 'list' ? 'pt-0 pb-7' : 'py-7 md:py-8'}>
               <div ref={firstTrackRef}>{renderRosterBlock('primary')}</div>
               {shouldLoopContinuous && <div aria-hidden="true">{renderRosterBlock('clone')}</div>}
             </div>
