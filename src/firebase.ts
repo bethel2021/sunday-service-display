@@ -20,6 +20,7 @@ import {
 import firebaseConfig from '../firebase-applet-config.json';
 import {SANCTUARY_BACKDROP_URL} from './data/defaults';
 import {AppState} from './types/roster';
+import {normalizeSessionGroups} from './utils/storage';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -114,6 +115,89 @@ export async function signInWithGoogle(): Promise<User> {
 
 export async function signOutUser(): Promise<void> {
   await signOut(auth);
+}
+
+export interface AuthErrorDetails {
+  code: string;
+  message: string;
+  isUnauthorizedDomain: boolean;
+  isPopupBlocked: boolean;
+  hostname: string;
+}
+
+export function formatAuthErrorMessage(err: unknown): AuthErrorDetails {
+  const rawCode =
+    typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string'
+      ? err.code
+      : '';
+  const rawMsg = err instanceof Error ? err.message : String(err);
+  const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  if (rawCode === 'auth/unauthorized-domain' || rawMsg.includes('unauthorized-domain')) {
+    return {
+      code: 'auth/unauthorized-domain',
+      message: `当前域名（${hostname || '当前网址'}）尚未加入 Firebase 登录白名单。请打开 Firebase 控制台（项目：${firebaseConfig.projectId}）→ Authentication → Settings → Authorized domains → Add domain，添加该域名后重试。`,
+      isUnauthorizedDomain: true,
+      isPopupBlocked: false,
+      hostname,
+    };
+  }
+  if (rawCode === 'auth/popup-blocked' || rawMsg.includes('popup-blocked')) {
+    return {
+      code: 'auth/popup-blocked',
+      message: '浏览器拦截了 Google 登录弹窗。请允许本网站弹出窗口，或改用系统浏览器（Chrome / Edge / Safari）打开后重试。',
+      isUnauthorizedDomain: false,
+      isPopupBlocked: true,
+      hostname,
+    };
+  }
+  if (rawCode === 'auth/popup-closed-by-user' || rawCode === 'auth/cancelled-popup-request') {
+    return {
+      code: rawCode,
+      message: '登录窗口已关闭，如需管理云端名单请重新点击「管理员登录」。',
+      isUnauthorizedDomain: false,
+      isPopupBlocked: false,
+      hostname,
+    };
+  }
+  if (rawCode === 'auth/network-request-failed') {
+    return {
+      code: rawCode,
+      message: '网络连接失败，无法连接 Google 登录服务。请检查网络后重试。',
+      isUnauthorizedDomain: false,
+      isPopupBlocked: false,
+      hostname,
+    };
+  }
+  if (
+    rawCode === 'auth/operation-not-supported-in-this-environment' ||
+    rawCode === 'auth/web-storage-unsupported'
+  ) {
+    return {
+      code: rawCode,
+      message: '当前内置浏览器不支持弹窗登录，请复制网址到 Chrome、Edge 或 Safari 浏览器中打开。',
+      isUnauthorizedDomain: false,
+      isPopupBlocked: true,
+      hostname,
+    };
+  }
+  if (rawCode === 'auth/operation-not-allowed') {
+    return {
+      code: rawCode,
+      message: `Firebase 项目（${firebaseConfig.projectId}）尚未启用 Google 登录方式，请在 Authentication → Sign-in method 中开启 Google。`,
+      isUnauthorizedDomain: false,
+      isPopupBlocked: false,
+      hostname,
+    };
+  }
+
+  return {
+    code: rawCode || 'unknown',
+    message: `登录未完成（${rawCode || rawMsg || '未知错误'}）。`,
+    isUnauthorizedDomain: false,
+    isPopupBlocked: false,
+    hostname,
+  };
 }
 
 export async function checkUserIsAdmin(user: User | null): Promise<boolean> {
@@ -263,11 +347,13 @@ export function subscribeCloudRoster(
       const normalizedBackdrop = rawBackdrop.startsWith('/src/assets/')
         ? `.${rawBackdrop}`
         : rawBackdrop;
+      const normalizedSessions = data.sessions.map(normalizeSessionGroups);
+      const activeExists = normalizedSessions.some((s) => s.id === data.activeSessionId);
       onData({
         state: {
           profile: data.profile,
-          sessions: data.sessions,
-          activeSessionId: data.activeSessionId,
+          sessions: normalizedSessions,
+          activeSessionId: activeExists ? data.activeSessionId : normalizedSessions[0].id,
           settings: {
             ...data.settings,
             backdropImageUrl: normalizedBackdrop,

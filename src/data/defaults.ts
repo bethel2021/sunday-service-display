@@ -158,7 +158,7 @@ export const DEFAULT_APP_STATE: AppState = {
       groups: [
         {
           id: 'g-main',
-          name: '主日服事岗位',
+          name: '主日事工岗位',
           subtitle: '请按顺序核对各岗位同工安排并提前到岗',
           roles: [
             {id: 'r-01', title: '证道', leader: '林牧师', members: [], note: '', status: 'confirmed'},
@@ -176,6 +176,14 @@ export const DEFAULT_APP_STATE: AppState = {
             {id: 'r-13', title: '内场执勤', leader: '郭志明、徐国强、谢明辉', members: [], note: '', status: 'confirmed'},
             {id: 'r-14', title: '外场执勤', leader: '罗建军、彭涛', members: [], note: '', status: 'confirmed'},
             {id: 'r-15', title: '会场卫生', leader: '石大为、田宇、龚晓兰', members: [], note: '', status: 'confirmed'},
+            {id: 'r-24', title: '外派同工', leader: '待安排', members: [], note: '', status: 'confirmed'},
+          ],
+        },
+        {
+          id: 'g-sunday-school',
+          name: '主日学与团契',
+          subtitle: '各班级及团契服事同工安排',
+          roles: [
             {id: 'r-16', title: '小小班', leader: '程婉清、潘小雨', members: [], note: '', status: 'confirmed'},
             {id: 'r-17', title: '小班', leader: '唐思涵、严佳', members: [], note: '', status: 'confirmed'},
             {id: 'r-18', title: '中班', leader: '魏晨曦、姜楠', members: [], note: '', status: 'confirmed'},
@@ -184,7 +192,6 @@ export const DEFAULT_APP_STATE: AppState = {
             {id: 'r-21', title: '高中班', leader: '陆佳琪、马文博', members: [], note: '', status: 'confirmed'},
             {id: 'r-22', title: '以斯拉团契', leader: '郑浩宇、何家荣', members: [], note: '', status: 'confirmed'},
             {id: 'r-23', title: '雅歌团契', leader: '梁慧敏、曹丽娜', members: [], note: '', status: 'confirmed'},
-            {id: 'r-24', title: '外派同工', leader: '待安排', members: [], note: '', status: 'confirmed'},
           ],
         },
       ],

@@ -627,7 +627,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   onChange={(next) => onUpdate({showGroupSubtitle: next})}
                 />
                 <ToggleRow
-                  label="底部滚动公告栏"
+                  label="滚动通知提醒栏"
                   checked={settings.showTicker}
                   onChange={(next) => onUpdate({showTicker: next})}
                 />

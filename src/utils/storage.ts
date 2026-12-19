@@ -1,11 +1,81 @@
 import {DEFAULT_APP_STATE, DEFAULT_SETTINGS, SANCTUARY_BACKDROP_URL} from '../data/defaults';
 import {AppState, ServiceSession} from '../types/roster';
 
-export const STORAGE_KEY = 'sunday_ministry_display_v4';
+export const STORAGE_KEY = 'sunday_ministry_display_v6';
 export const SYNC_CHANNEL_NAME = 'sunday_ministry_display_sync_v1';
 
 export function createId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+const SUNDAY_SCHOOL_TITLES = new Set([
+  '小小班',
+  '小班',
+  '中班',
+  '大班',
+  '初中班',
+  '高中班',
+  '以斯拉团契',
+  '雅歌团契',
+]);
+
+export function normalizeSessionGroups(session: ServiceSession): ServiceSession {
+  if (!Array.isArray(session.groups) || session.groups.length === 0) {
+    return session;
+  }
+
+  // Case 1: Legacy single unified list -> split into 主日事工岗位 & 主日学与团契
+  if (session.groups.length === 1) {
+    const only = session.groups[0];
+    const mainRoles = only.roles.filter((r) => !SUNDAY_SCHOOL_TITLES.has(r.title.trim()));
+    const schoolRoles = only.roles.filter((r) => SUNDAY_SCHOOL_TITLES.has(r.title.trim()));
+    if (mainRoles.length > 0 && schoolRoles.length > 0) {
+      return {
+        ...session,
+        groups: [
+          {
+            id: only.id || 'g-main',
+            name: '主日事工岗位',
+            subtitle: '请按顺序核对各岗位同工安排并提前到岗',
+            roles: mainRoles,
+          },
+          {
+            id: 'g-sunday-school',
+            name: '主日学与团契',
+            subtitle: '各班级及团契服事同工安排',
+            roles: schoolRoles,
+          },
+        ],
+      };
+    }
+    return session;
+  }
+
+  // Case 2: Previous 2-group cloud layout where 小小班 remained in 主日事工岗位
+  const mainIdx = session.groups.findIndex((g) => g.id === 'g-main' || g.name === '主日事工岗位');
+  const schoolIdx = session.groups.findIndex(
+    (g) => g.id === 'g-sunday-school' || g.name === '主日学与团契'
+  );
+  if (mainIdx !== -1 && schoolIdx !== -1 && mainIdx !== schoolIdx) {
+    const mainGroup = session.groups[mainIdx];
+    const xiaoXiaoBan = mainGroup.roles.filter((r) => r.title.trim() === '小小班');
+    if (xiaoXiaoBan.length > 0) {
+      const nextGroups = session.groups.map((g, idx) => {
+        if (idx === mainIdx) {
+          return {...g, roles: g.roles.filter((r) => r.title.trim() !== '小小班')};
+        }
+        if (idx === schoolIdx) {
+          const existingIds = new Set(g.roles.map((r) => r.id));
+          const toPrepend = xiaoXiaoBan.filter((r) => !existingIds.has(r.id));
+          return {...g, roles: [...toPrepend, ...g.roles]};
+        }
+        return g;
+      });
+      return {...session, groups: nextGroups};
+    }
+  }
+
+  return session;
 }
 
 export function loadAppState(): AppState {
@@ -25,7 +95,8 @@ export function loadAppState(): AppState {
       ...(parsed.settings || {}),
       backdropImageUrl: normalizedBackdrop,
     };
-    const activeExists = parsed.sessions.some((s) => s.id === parsed.activeSessionId);
+    const normalizedSessions = parsed.sessions.map(normalizeSessionGroups);
+    const activeExists = normalizedSessions.some((s) => s.id === parsed.activeSessionId);
     return {
       profile: {
         ...DEFAULT_APP_STATE.profile,
@@ -34,8 +105,10 @@ export function loadAppState(): AppState {
           ? parsed.profile.announcements
           : DEFAULT_APP_STATE.profile.announcements,
       },
-      sessions: parsed.sessions,
-      activeSessionId: activeExists ? (parsed.activeSessionId as string) : parsed.sessions[0].id,
+      sessions: normalizedSessions,
+      activeSessionId: activeExists
+        ? (parsed.activeSessionId as string)
+        : normalizedSessions[0].id,
       settings: mergedSettings,
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
     };

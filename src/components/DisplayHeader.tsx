@@ -1,5 +1,6 @@
 import React from 'react';
 import {ChurchProfile, DisplaySettings, ServiceSession, ThemePalette} from '../types/roster';
+import {AnnouncementTicker} from './AnnouncementTicker';
 
 interface DisplayHeaderProps {
   profile: ChurchProfile;
@@ -10,12 +11,7 @@ interface DisplayHeaderProps {
   accent: string;
   settings: DisplaySettings;
   now: Date;
-  stats: {
-    groupCount: number;
-    roleCount: number;
-    servingPeopleCount: number;
-    neededCount: number;
-  };
+  tickerPaused: boolean;
 }
 
 function formatClock(date: Date): {time: string; dateStr: string; weekday: string} {
@@ -42,7 +38,7 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
   accent,
   settings,
   now,
-  stats,
+  tickerPaused,
 }) => {
   const {time, dateStr, weekday} = formatClock(now);
   const titleFontClass = settings.fontStyle === 'serif' ? 'font-display-serif' : 'font-display-sans';
@@ -65,29 +61,7 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
       <div className="max-w-[1920px] mx-auto flex flex-col gap-4">
         {/* Main row: Identity + Session + Live Clock */}
         <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
-          <div className="flex items-start gap-4 min-w-0">
-            {/* Subtle minimal sanctuary arch/cross emblem */}
-            <svg
-              viewBox="0 0 36 44"
-              className="shrink-0 mt-1"
-              style={{
-                width: `${Math.round(30 * Math.min(scale, 1.25))}px`,
-                height: `${Math.round(36 * Math.min(scale, 1.25))}px`,
-                color: accent,
-              }}
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M18 4C11 4 5 10.5 5 18.5V40H31V18.5C31 10.5 25 4 18 4Z"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeOpacity="0.6"
-              />
-              <line x1="18" y1="12" x2="18" y2="32" stroke="currentColor" strokeWidth="1.8" />
-              <line x1="11.5" y1="19" x2="24.5" y2="19" stroke="currentColor" strokeWidth="1.8" />
-            </svg>
-
+          <div className="flex items-start min-w-0">
             <div className="min-w-0">
               <div
                 className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs md:text-sm tracking-wider"
@@ -151,10 +125,24 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
           </div>
         </div>
 
+        {/* Announcement ticker: placed below 主日崇拜服事人员安排 and above 证道 */}
+        {settings.showTicker && (
+          <AnnouncementTicker
+            announcements={profile.announcements}
+            theme={theme}
+            accent={accent}
+            speedSec={settings.tickerSpeed}
+            paused={tickerPaused}
+            fontScale={settings.fontScale}
+          />
+        )}
+
         {/* Second row: Session tabs (if multiple), sermon metadata, and scripture */}
         <div
-          className="flex flex-wrap items-center justify-between gap-x-8 gap-y-2.5 pt-3"
-          style={{borderTop: `1px solid ${theme.border}`}}
+          className={`flex flex-wrap items-center justify-between gap-x-8 gap-y-2.5 ${
+            settings.showTicker ? 'pt-0.5' : 'pt-3'
+          }`}
+          style={{borderTop: settings.showTicker ? 'none' : `1px solid ${theme.border}`}}
         >
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
             {/* Functional session switcher buttons */}
@@ -203,14 +191,6 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
                 )}
               </div>
             )}
-
-            {/* Quiet roster count summary */}
-            <div
-              className="flex items-center gap-2 text-xs md:text-sm tabular-nums whitespace-nowrap shrink-0"
-              style={{color: theme.textMuted}}
-            >
-              <span>{stats.roleCount} 个岗位</span>
-            </div>
           </div>
 
           {settings.showScripture && profile.scripture && (

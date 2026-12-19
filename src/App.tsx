@@ -17,7 +17,6 @@ import {
   SlidersHorizontal,
   Users,
 } from 'lucide-react';
-import {AnnouncementTicker} from './components/AnnouncementTicker';
 import {BroadcastListView} from './components/BroadcastListView';
 import {DisplayHeader} from './components/DisplayHeader';
 import {MinistryGroupCard} from './components/MinistryGroupCard';
@@ -41,7 +40,6 @@ import {
   ServiceSession,
 } from './types/roster';
 import {
-  countSessionStats,
   createId,
   loadAppState,
   saveAppState,
@@ -99,8 +97,6 @@ export default function App() {
     () => sessions.find((s) => s.id === activeSessionId) || sessions[0],
     [sessions, activeSessionId]
   );
-
-  const stats = useMemo(() => countSessionStats(activeSession), [activeSession]);
 
   // Schedule a debounced Firestore cloud write (admin only; never called from onSnapshot)
   const scheduleCloudPush = useCallback(
@@ -711,11 +707,13 @@ export default function App() {
   }, [settings.isAutoScrollPaused, settings.scrollMode, settings.scrollSpeed, toggleFullscreen, updateSettings, wakeControls]);
 
   const gridColsClass =
-    settings.gridColumns === 2
-      ? 'grid-cols-1 lg:grid-cols-2'
-      : settings.gridColumns === 4
-        ? 'grid-cols-1 md:grid-cols-2 xl:grid-cols-4'
-        : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3';
+    activeSession.groups.length === 2
+      ? 'grid-cols-2'
+      : settings.gridColumns === 2
+        ? 'grid-cols-2'
+        : settings.gridColumns === 4
+          ? 'grid-cols-2 xl:grid-cols-4'
+          : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3';
 
   const gapClass =
     settings.density === 'compact'
@@ -791,7 +789,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Dignified top header */}
+      {/* Dignified top header (with inline announcement ticker between title and sermon) */}
       <DisplayHeader
         profile={profile}
         sessions={sessions}
@@ -801,7 +799,7 @@ export default function App() {
         accent={accent}
         settings={settings}
         now={now}
-        stats={stats}
+        tickerPaused={tickerPaused}
       />
 
       {/* Main scrolling / spotlight stage */}
@@ -812,7 +810,7 @@ export default function App() {
         onTouchMove={handleWheelOrTouch}
         onMouseEnter={() => setIsHoveringMain(true)}
         onMouseLeave={() => setIsHoveringMain(false)}
-        className={`relative z-10 flex-1 overflow-y-auto px-6 md:px-10 lg:px-12 ${
+        className={`relative z-10 flex-1 overflow-y-auto px-3 sm:px-6 md:px-8 lg:px-12 ${
           settings.layoutMode !== 'spotlight' && settings.scrollMode === 'continuous'
             ? 'no-scrollbar'
             : 'roster-scroll'
@@ -827,11 +825,11 @@ export default function App() {
             <div className="min-h-full py-8 flex flex-col justify-center gap-6">
               <div
                 key={`spotlight-${activeSession.id}-${safeSpotlightPage}`}
-                className={`animate-spotlight-enter grid gap-6 items-stretch ${
+                className={`animate-spotlight-enter grid gap-4 sm:gap-6 items-stretch ${
                   settings.spotlightPerPage === 1
                     ? 'grid-cols-1 max-w-3xl mx-auto w-full'
                     : settings.spotlightPerPage === 2
-                      ? 'grid-cols-1 lg:grid-cols-2'
+                      ? 'grid-cols-2'
                       : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'
                 }`}
               >
@@ -957,24 +955,12 @@ export default function App() {
           </div>
         )}
 
-      {/* Optional bottom announcement ticker */}
-      {settings.showTicker && (
-        <AnnouncementTicker
-          announcements={profile.announcements}
-          theme={theme}
-          accent={accent}
-          speedSec={settings.tickerSpeed}
-          paused={tickerPaused}
-          fontScale={settings.fontScale}
-        />
-      )}
-
       {/* Floating sleek control dock (auto-hides on idle) */}
       {!isPureScreenMode && (
         <div
-          className={`fixed z-40 right-6 transition-all duration-300 ${
-            settings.showTicker ? 'bottom-16' : 'bottom-6'
-          } ${showToolbar ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2 pointer-events-none'}`}
+          className={`fixed z-40 right-6 bottom-6 transition-all duration-300 ${
+            showToolbar ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2 pointer-events-none'
+          }`}
         >
           <div
             className="flex items-center gap-1 p-1.5 rounded-xl shadow-2xl backdrop-blur-md"

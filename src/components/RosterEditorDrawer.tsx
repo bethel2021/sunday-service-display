@@ -28,7 +28,11 @@ import {
   ServiceSession,
   ThemePalette,
 } from '../types/roster';
-import {grantAdminAccess} from '../firebase';
+import {
+  type AuthErrorDetails,
+  formatAuthErrorMessage,
+  grantAdminAccess,
+} from '../firebase';
 import {createId, exportSessionAsCsv, exportStateAsJson} from '../utils/storage';
 
 interface RosterEditorDrawerProps {
@@ -97,6 +101,8 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<AuthErrorDetails | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
   const [adminUidInput, setAdminUidInput] = useState('');
   const [adminNameInput, setAdminNameInput] = useState('');
   const importRef = useRef<HTMLInputElement>(null);
@@ -276,14 +282,26 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
 
   const handleSignInClick = async () => {
     setAuthBusy(true);
+    setAuthError(null);
     try {
       await onSignIn();
+      setAuthError(null);
       showToast('登录成功，已连接云端实时同步');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '登录取消或失败';
-      showToast(`登录未完成：${msg}`);
+      setAuthError(formatAuthErrorMessage(err));
     } finally {
       setAuthBusy(false);
+    }
+  };
+
+  const handleCopyHostname = async (hostname: string) => {
+    try {
+      await navigator.clipboard.writeText(hostname);
+      setCopiedDomain(true);
+      showToast(`已复制域名：${hostname}`);
+      setTimeout(() => setCopiedDomain(false), 2000);
+    } catch {
+      showToast('请手动复制上方域名');
     }
   };
 
@@ -431,6 +449,54 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
             )}
           </div>
         </div>
+
+        {/* Persistent login diagnostic notice (shown until dismissed or login succeeds) */}
+        {authError && (
+          <div
+            className="shrink-0 px-6 py-3 text-xs leading-relaxed space-y-2"
+            style={{
+              backgroundColor: theme.isDark
+                ? 'rgba(223, 130, 122, 0.14)'
+                : 'rgba(159, 43, 36, 0.08)',
+              borderBottom: `1px solid ${theme.border}`,
+              color: theme.textPrimary,
+            }}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="font-medium" style={{color: theme.statusNeeded}}>
+                无法完成管理员登录
+              </div>
+              <button
+                type="button"
+                onClick={() => setAuthError(null)}
+                className="shrink-0 p-0.5 rounded cursor-pointer opacity-70 hover:opacity-100"
+                aria-label="关闭提示"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <p style={{color: theme.textSecondary}}>{authError.message}</p>
+            {authError.isUnauthorizedDomain && authError.hostname && (
+              <div className="flex items-center gap-2 pt-0.5">
+                <code
+                  className="px-2 py-1 rounded text-[11px] select-all truncate"
+                  style={inputStyle}
+                >
+                  {authError.hostname}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => handleCopyHostname(authError.hostname)}
+                  className="px-2.5 py-1 rounded text-[11px] font-medium flex items-center gap-1 shrink-0 cursor-pointer"
+                  style={{backgroundColor: accent, color: theme.accentTextOnFill}}
+                >
+                  {copiedDomain ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedDomain ? '已复制域名' : '复制域名'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Inline feedback toast */}
         {feedback && (
@@ -1008,7 +1074,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                 style={{borderTop: `1px solid ${theme.border}`}}
               >
                 <h3 className="text-xs font-medium tracking-wider" style={{color: theme.textMuted}}>
-                  底部滚动通知提醒
+                  滚动通知提醒
                 </h3>
                 <div className="space-y-2">
                   {state.profile.announcements.map((item, idx) => (

@@ -25,24 +25,25 @@ export const AnnouncementTicker: React.FC<AnnouncementTickerProps> = ({
   const repeated = [...cleanItems, ...cleanItems];
 
   return (
-    <footer
-      className="relative z-20 shrink-0 flex items-center overflow-hidden select-none"
+    <div
+      role="region"
+      className="relative z-20 shrink-0 w-full flex items-center overflow-hidden select-none rounded-md"
       style={{
-        height: `${Math.round(44 * Math.min(Math.max(fontScale, 0.9), 1.3))}px`,
-        borderTop: `1px solid ${theme.border}`,
+        height: `${Math.round(38 * Math.min(Math.max(fontScale, 0.9), 1.3))}px`,
+        border: `1px solid ${theme.border}`,
         backgroundColor: theme.isDark
-          ? `rgba(${theme.scrimBase}, 0.92)`
-          : `rgba(${theme.scrimBase}, 0.94)`,
+          ? `rgba(${theme.scrimBase}, 0.86)`
+          : `rgba(${theme.scrimBase}, 0.92)`,
       }}
       aria-label="教会通知公告"
     >
       {/* Left fixed label */}
       <div
-        className="shrink-0 h-full px-5 flex items-center font-semibold tracking-wider whitespace-nowrap z-10"
+        className="shrink-0 h-full px-4 sm:px-5 flex items-center font-semibold tracking-wider whitespace-nowrap z-10"
         style={{
           backgroundColor: accent,
           color: theme.accentTextOnFill,
-          fontSize: `${0.85 * Math.min(fontScale, 1.2)}rem`,
+          fontSize: `${0.82 * Math.min(fontScale, 1.2)}rem`,
         }}
       >
         通知提醒
@@ -64,7 +65,7 @@ export const AnnouncementTicker: React.FC<AnnouncementTickerProps> = ({
               className="flex items-center shrink-0 whitespace-nowrap"
               style={{
                 color: theme.textPrimary,
-                fontSize: `${0.92 * Math.min(fontScale, 1.25)}rem`,
+                fontSize: `${0.88 * Math.min(fontScale, 1.25)}rem`,
               }}
             >
               <span className="px-6">{text}</span>
@@ -79,6 +80,6 @@ export const AnnouncementTicker: React.FC<AnnouncementTickerProps> = ({
           ))}
         </div>
       </div>
-    </footer>
+    </div>
   );
 };
