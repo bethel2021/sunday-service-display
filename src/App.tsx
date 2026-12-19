@@ -26,6 +26,7 @@ import {DEFAULT_APP_STATE, THEMES} from './data/defaults';
 import {
   checkUserIsAdmin,
   getActiveRoomId,
+  isOwnerAdmin,
   saveCloudRoster,
   signInWithGoogle,
   signOutUser,
@@ -1134,6 +1135,7 @@ export default function App() {
         roomId={roomId}
         authUser={authUser}
         isAdmin={isAdmin}
+        isOwnerAdmin={isOwnerAdmin(authUser)}
         syncStatus={syncStatus}
         syncError={syncError}
         lastSyncedAt={lastSyncedAt}

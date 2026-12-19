@@ -28,10 +28,19 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    // Bootstrapped church admin (email strictly paired with email_verified) + delegated admin UIDs
+    function isGoogleVerified() {
+      return isVerified() && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+
+    // Unique bootstrapped church owner account (strictly Google Sign-In + verified email)
+    function isOwnerAdmin() {
+      return isGoogleVerified() && request.auth.token.email == 'chinarenzhian@gmail.com';
+    }
+
+    // Unique owner + optional delegated Google-verified co-worker UIDs in /admins
     function isAdmin() {
-      return isVerified() && (
-        request.auth.token.email == 'chinarenzhian@gmail.com' ||
+      return isOwnerAdmin() || (
+        isGoogleVerified() &&
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -45,7 +54,8 @@ service cloud.firestore {
         && profile.scripture is string && profile.scripture.size() <= 400
         && profile.scriptureRef is string && profile.scriptureRef.size() <= 80
         && profile.announcements is list && profile.announcements.size() <= 20
-        && (profile.announcements.size() == 0 || (profile.announcements[0] is string && profile.announcements[0].size() <= 400));
+        && (profile.announcements.size() == 0 || (profile.announcements[0] is string && profile.announcements[0].size() <= 400))
+        && (profile.announcements.size() == 0 || (profile.announcements[profile.announcements.size() - 1] is string && profile.announcements[profile.announcements.size() - 1].size() <= 400));
     }
 
     function isValidSettings(settings) {
@@ -64,6 +74,7 @@ service cloud.firestore {
         && (settings.customAccent == null || (settings.customAccent is string && settings.customAccent.size() <= 32))
         && settings.useBackdropImage is bool
         && settings.backdropImageUrl is string && settings.backdropImageUrl.size() <= 512
+        && settings.backdropImageUrl.matches('^(\\.?/|https?://).*')
         && !settings.backdropImageUrl.matches('^data:.*')
         && settings.backdropOpacity is number && settings.backdropOpacity >= 0 && settings.backdropOpacity <= 0.6
         && settings.layoutMode is string && settings.layoutMode in ['grid', 'list', 'spotlight']
@@ -139,23 +150,23 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Authorized editor records (no email/PII stored)
+    // Authorized editor records (no email/PII stored; managed exclusively by unique owner account)
     match /admins/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow get: if isGoogleVerified() && isValidId(userId) && (request.auth.uid == userId || isOwnerAdmin());
       allow list: if false;
 
-      allow create: if isAdmin()
+      allow create: if isOwnerAdmin()
         && isValidId(userId)
         && isValidAdminRecord(incoming())
         && incoming().addedAt == request.time;
 
       allow update: if isValidAdminRecord(incoming())
-        && isAdmin()
+        && isOwnerAdmin()
         && isValidId(userId)
         && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'addedAt', 'addedByUid'])
         && incoming().addedAt == request.time;
 
-      allow delete: if isAdmin() && isValidId(userId);
+      allow delete: if isOwnerAdmin() && isValidId(userId);
     }
   }
 }

@@ -54,6 +54,7 @@ interface RosterEditorDrawerProps {
   roomId: string;
   authUser: User | null;
   isAdmin: boolean;
+  isOwnerAdmin: boolean;
   syncStatus: 'connecting' | 'synced' | 'saving' | 'offline' | 'error';
   syncError: string | null;
   lastSyncedAt: number | null;
@@ -82,6 +83,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
   roomId,
   authUser,
   isAdmin,
+  isOwnerAdmin,
   syncStatus,
   syncError,
   lastSyncedAt,
@@ -311,7 +313,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
   };
 
   const handleGrantAdmin = async () => {
-    if (!authUser || !isAdmin) return;
+    if (!authUser || !isOwnerAdmin) return;
     if (!adminUidInput.trim()) {
       showToast('请输入授权同工的用户 UID');
       return;
@@ -358,9 +360,9 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
         >
           <div>
             <h2 className="text-base font-semibold tracking-wide">服事人员与内容管理</h2>
-            <p className="text-xs mt-0.5" style={{color: theme.textMuted}}>
+            <p className="text-xs mt-0.5 truncate" style={{color: theme.textMuted}}>
               {authUser && isAdmin
-                ? '已登录管理员，修改将自动同步至所有终端大屏'
+                ? `${isOwnerAdmin ? '唯一主管理员' : '授权协同同工'}${authUser.email ? `（${authUser.email}）` : ''} · 修改将自动同步至所有大屏`
                 : '登录管理员账号后，修改可跨设备实时推送到大屏'}
             </p>
           </div>
@@ -1277,8 +1279,8 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                 </section>
               )}
 
-              {/* Admin delegation panel */}
-              {authUser && isAdmin && (
+              {/* Admin delegation panel (unique owner account only) */}
+              {authUser && isOwnerAdmin && (
                 <section
                   className="p-4 rounded-lg space-y-3"
                   style={{backgroundColor: subtleBg, border: `1px solid ${theme.border}`}}

@@ -41,7 +41,7 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
 
   return (
     <header
-      className={`relative z-20 shrink-0 px-6 md:px-10 lg:px-12 ${paddingY}`}
+      className={`relative z-20 shrink-0 px-3 sm:px-6 md:px-8 lg:px-12 ${paddingY}`}
       style={{
         borderBottom: settings.showHeaderDivider ? `1px solid ${theme.border}` : 'none',
         backgroundColor: settings.useBackdropImage
@@ -50,9 +50,9 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
         backdropFilter: settings.useBackdropImage ? 'blur(8px)' : 'none',
       }}
     >
-      <div className="max-w-[1920px] mx-auto flex flex-col gap-4">
+      <div className="max-w-[1920px] mx-auto flex flex-col gap-3">
         {/* Main row: Identity + Session + Live Clock */}
-        <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
           <div className="flex items-start min-w-0">
             <div className="min-w-0">
               <div
@@ -81,7 +81,7 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
               </div>
 
               <h1
-                className={`${titleFontClass} font-semibold tracking-wide leading-tight mt-1`}
+                className={`${titleFontClass} font-semibold tracking-wide leading-tight mt-2 sm:mt-2.5 mb-0.5`}
                 style={{
                   color: theme.textPrimary,
                   fontSize: `clamp(1.5rem, ${2.2 * scale}vw, ${2.85 * scale}rem)`,
@@ -125,8 +125,8 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
 
         {/* Second row: Session tabs (if multiple), sermon metadata, and scripture */}
         <div
-          className={`flex flex-wrap items-center justify-between gap-x-8 gap-y-2.5 ${
-            settings.showTicker ? 'pt-0.5' : 'pt-3'
+          className={`flex flex-wrap items-center justify-between gap-x-8 gap-y-2 ${
+            settings.showTicker ? 'pt-0' : 'pt-2.5'
           }`}
           style={{borderTop: settings.showTicker ? 'none' : `1px solid ${theme.border}`}}
         >

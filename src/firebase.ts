@@ -200,9 +200,19 @@ export function formatAuthErrorMessage(err: unknown): AuthErrorDetails {
   };
 }
 
-export async function checkUserIsAdmin(user: User | null): Promise<boolean> {
+function isGoogleVerifiedUser(user: User | null): user is User {
   if (!user || !user.emailVerified) return false;
-  if (user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+  return user.providerData.some((p) => p.providerId === 'google.com');
+}
+
+export function isOwnerAdmin(user: User | null): boolean {
+  if (!isGoogleVerifiedUser(user)) return false;
+  return user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+}
+
+export async function checkUserIsAdmin(user: User | null): Promise<boolean> {
+  if (!isGoogleVerifiedUser(user)) return false;
+  if (isOwnerAdmin(user)) {
     return true;
   }
   const path = `admins/${user.uid}`;
@@ -226,9 +236,11 @@ function clampNumber(val: unknown, min: number, max: number, fallback: number): 
 // Sanitize payload strictly matching firebase-blueprint.json & firestore.rules constraints
 export function sanitizeStateForCloud(state: AppState, user: User) {
   const rawBackdrop = state.settings.backdropImageUrl || SANCTUARY_BACKDROP_URL;
-  const safeBackdropUrl = rawBackdrop.startsWith('data:')
-    ? SANCTUARY_BACKDROP_URL
-    : clampString(rawBackdrop, 512);
+  const isSafeBackdrop =
+    /^(\.?\/|https?:\/\/)/.test(rawBackdrop) && !rawBackdrop.startsWith('data:');
+  const safeBackdropUrl = isSafeBackdrop
+    ? clampString(rawBackdrop, 512)
+    : SANCTUARY_BACKDROP_URL;
 
   const safeAnnouncements = state.profile.announcements
     .map((a) => clampString(a.trim(), 400))
@@ -391,9 +403,15 @@ export async function grantAdminAccess(
   displayName: string,
   currentUser: User
 ): Promise<void> {
+  if (!isOwnerAdmin(currentUser)) {
+    throw new Error('仅唯一主管理员账号可授予协同编辑权限');
+  }
   const cleanUid = targetUid.trim();
   if (!VALID_ID_REGEX.test(cleanUid)) {
     throw new Error('无效的用户 UID 格式');
+  }
+  if (cleanUid === currentUser.uid) {
+    throw new Error('主管理员账号已拥有最高权限，无需重复添加');
   }
   const path = `admins/${cleanUid}`;
   try {

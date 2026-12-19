@@ -92,7 +92,7 @@
       "schema": {
         "$ref": "#/entities/AdminRecord"
       },
-      "description": "Authorized editor UIDs allowed to modify cloud rosters. Managed solely by existing verified admins."
+      "description": "Authorized editor UIDs allowed to modify cloud rosters. Managed exclusively by the unique verified Google owner account."
     }
   }
 }
