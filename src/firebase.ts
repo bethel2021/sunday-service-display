@@ -1,0 +1,312 @@
+import {initializeApp} from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  doc,
+  getDoc,
+  getDocFromServer,
+  getFirestore,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+  type Timestamp,
+} from 'firebase/firestore';
+import firebaseConfig from '../firebase-applet-config.json';
+import {SANCTUARY_BACKDROP_URL} from './data/defaults';
+import {AppState} from './types/roster';
+
+const app = initializeApp(firebaseConfig);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const auth = getAuth(app);
+
+export const BOOTSTRAPPED_ADMIN_EMAIL = 'chinarenzhian@gmail.com';
+const VALID_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+// Startup connectivity verification
+export async function testConnection(): Promise<void> {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
+export function getActiveRoomId(): string {
+  try {
+    const raw = new URLSearchParams(window.location.search).get('room')?.trim();
+    if (raw && VALID_ID_REGEX.test(raw)) return raw;
+  } catch {
+    // Fallback to default
+  }
+  return 'main';
+}
+
+export function subscribeAuth(callback: (user: User | null) => void): () => void {
+  return onAuthStateChanged(auth, callback);
+}
+
+export async function signInWithGoogle(): Promise<User> {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({prompt: 'select_account'});
+  const result = await signInWithPopup(auth, provider);
+  return result.user;
+}
+
+export async function signOutUser(): Promise<void> {
+  await signOut(auth);
+}
+
+export async function checkUserIsAdmin(user: User | null): Promise<boolean> {
+  if (!user || !user.emailVerified) return false;
+  if (user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+    return true;
+  }
+  const path = `admins/${user.uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'admins', user.uid));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+function clampString(val: unknown, maxLen: number): string {
+  return typeof val === 'string' ? val.slice(0, maxLen) : '';
+}
+
+function clampNumber(val: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof val === 'number' && Number.isFinite(val) ? val : fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+// Sanitize payload strictly matching firebase-blueprint.json & firestore.rules constraints
+export function sanitizeStateForCloud(state: AppState, user: User) {
+  const rawBackdrop = state.settings.backdropImageUrl || SANCTUARY_BACKDROP_URL;
+  const safeBackdropUrl = rawBackdrop.startsWith('data:')
+    ? SANCTUARY_BACKDROP_URL
+    : clampString(rawBackdrop, 512);
+
+  const safeAnnouncements = state.profile.announcements
+    .map((a) => clampString(a.trim(), 400))
+    .filter(Boolean)
+    .slice(0, 20);
+
+  const safeSessions = state.sessions.slice(0, 10).map((session) => ({
+    id: VALID_ID_REGEX.test(session.id) ? session.id : 'session-main',
+    name: clampString(session.name, 80),
+    timeRange: clampString(session.timeRange, 80),
+    location: clampString(session.location, 80),
+    dateLabel: clampString(session.dateLabel, 80),
+    sermonTitle: clampString(session.sermonTitle || '', 120),
+    speaker: clampString(session.speaker || '', 80),
+    groups: session.groups.slice(0, 20).map((group) => ({
+      id: VALID_ID_REGEX.test(group.id) ? group.id : 'g-main',
+      name: clampString(group.name, 80),
+      subtitle: clampString(group.subtitle || '', 160),
+      roles: group.roles.slice(0, 60).map((role) => ({
+        id: VALID_ID_REGEX.test(role.id) ? role.id : 'r-item',
+        title: clampString(role.title, 80),
+        leader: clampString(role.leader, 200),
+        members: [],
+        note: '',
+        status: 'confirmed' as const,
+      })),
+    })),
+  }));
+
+  const safeActiveId =
+    safeSessions.some((s) => s.id === state.activeSessionId)
+      ? state.activeSessionId
+      : safeSessions[0]?.id || 'session-sunday';
+
+  return {
+    profile: {
+      name: clampString(state.profile.name, 120),
+      eventTitle: clampString(state.profile.eventTitle, 160),
+      scripture: clampString(state.profile.scripture, 400),
+      scriptureRef: clampString(state.profile.scriptureRef, 80),
+      announcements: safeAnnouncements,
+    },
+    sessions: safeSessions,
+    activeSessionId: safeActiveId,
+    settings: {
+      themeId: state.settings.themeId,
+      customAccent: state.settings.customAccent
+        ? clampString(state.settings.customAccent, 32)
+        : null,
+      useBackdropImage: Boolean(state.settings.useBackdropImage),
+      backdropImageUrl: safeBackdropUrl,
+      backdropOpacity: clampNumber(state.settings.backdropOpacity, 0, 0.6, 0.14),
+      layoutMode: state.settings.layoutMode,
+      gridColumns: clampNumber(state.settings.gridColumns, 1, 4, 2) as 2 | 3 | 4,
+      spotlightPerPage: clampNumber(state.settings.spotlightPerPage, 1, 4, 2) as 1 | 2 | 3,
+      fontStyle: state.settings.fontStyle,
+      fontScale: clampNumber(state.settings.fontScale, 0.5, 2.0, 1),
+      density: state.settings.density,
+      cardCorner: state.settings.cardCorner,
+      cardSurfaceStyle: state.settings.cardSurfaceStyle,
+      showScripture: Boolean(state.settings.showScripture),
+      showClock: Boolean(state.settings.showClock),
+      showSermonInfo: Boolean(state.settings.showSermonInfo),
+      showGroupSubtitle: Boolean(state.settings.showGroupSubtitle),
+      showRoleNotes: Boolean(state.settings.showRoleNotes),
+      showRoleStatus: Boolean(state.settings.showRoleStatus),
+      highlightUnfilled: Boolean(state.settings.highlightUnfilled),
+      showScrollFade: Boolean(state.settings.showScrollFade),
+      showTicker: Boolean(state.settings.showTicker),
+      tickerSpeed: clampNumber(state.settings.tickerSpeed, 10, 180, 42),
+      scrollMode: state.settings.scrollMode,
+      scrollSpeed: clampNumber(state.settings.scrollSpeed, 4, 200, 28),
+      pauseOnHover: Boolean(state.settings.pauseOnHover),
+      pagedIntervalSec: clampNumber(state.settings.pagedIntervalSec, 2, 120, 10),
+      isAutoScrollPaused: Boolean(state.settings.isAutoScrollPaused),
+      autoHideControls: Boolean(state.settings.autoHideControls),
+      showHeaderDivider: Boolean(state.settings.showHeaderDivider),
+    },
+    updatedAt: serverTimestamp(),
+    updatedByUid: user.uid,
+    updatedByName: clampString(user.displayName || '同工管理员', 120),
+  };
+}
+
+export interface CloudRosterPayload {
+  state: AppState;
+  updatedByName: string;
+  updatedAtMs: number;
+}
+
+export function subscribeCloudRoster(
+  roomId: string,
+  onData: (payload: CloudRosterPayload | null) => void,
+  onError: (err: unknown) => void
+): () => void {
+  const path = `rosters/${roomId}`;
+  const docRef = doc(db, 'rosters', roomId);
+  return onSnapshot(
+    docRef,
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snapshot.data();
+      if (!data || !Array.isArray(data.sessions) || data.sessions.length === 0) {
+        onData(null);
+        return;
+      }
+      const ts = data.updatedAt as Timestamp | undefined;
+      const updatedAtMs = ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now();
+      onData({
+        state: {
+          profile: data.profile,
+          sessions: data.sessions,
+          activeSessionId: data.activeSessionId,
+          settings: data.settings,
+          updatedAt: updatedAtMs,
+        },
+        updatedByName: typeof data.updatedByName === 'string' ? data.updatedByName : '',
+        updatedAtMs,
+      });
+    },
+    (error) => {
+      console.error('Roster snapshot error:', path, error);
+      onError(error);
+    }
+  );
+}
+
+export async function saveCloudRoster(
+  roomId: string,
+  state: AppState,
+  user: User
+): Promise<void> {
+  const path = `rosters/${roomId}`;
+  const docRef = doc(db, 'rosters', roomId);
+  const payload = sanitizeStateForCloud(state, user);
+  try {
+    await setDoc(docRef, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function grantAdminAccess(
+  targetUid: string,
+  displayName: string,
+  currentUser: User
+): Promise<void> {
+  const cleanUid = targetUid.trim();
+  if (!VALID_ID_REGEX.test(cleanUid)) {
+    throw new Error('无效的用户 UID 格式');
+  }
+  const path = `admins/${cleanUid}`;
+  try {
+    await setDoc(doc(db, 'admins', cleanUid), {
+      displayName: clampString(displayName.trim() || '授权同工', 100),
+      addedAt: serverTimestamp(),
+      addedByUid: currentUser.uid,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}

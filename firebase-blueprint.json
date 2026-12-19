@@ -1,0 +1,98 @@
+{
+  "entities": {
+    "RosterBoard": {
+      "title": "RosterBoard",
+      "description": "Shared Sunday church ministry display roster, header info, announcements, and display/scroll settings synced in real time across terminals.",
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": "object",
+          "description": "Church name, display title, scripture, and announcement ticker messages."
+        },
+        "sessions": {
+          "type": "array",
+          "description": "Bounded list of service sessions (max 10), each containing ministry groups and ordered serving roles."
+        },
+        "activeSessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Currently active service session identifier."
+        },
+        "settings": {
+          "type": "object",
+          "description": "Display theme, layout mode, font scaling, visibility switches, and auto-scroll speed settings."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the roster was last updated."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the verified editor who saved this revision."
+        },
+        "updatedByName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name or short label of the editor who saved this revision."
+        }
+      },
+      "required": [
+        "profile",
+        "sessions",
+        "activeSessionId",
+        "settings",
+        "updatedAt",
+        "updatedByUid",
+        "updatedByName"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized co-worker UID granted edit permission to push roster updates to the cloud display.",
+      "type": "object",
+      "properties": {
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Human-readable name of the authorized editor."
+        },
+        "addedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when edit access was granted."
+        },
+        "addedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the admin who granted access."
+        }
+      },
+      "required": [
+        "displayName",
+        "addedAt",
+        "addedByUid"
+      ]
+    }
+  },
+  "firestore": {
+    "/rosters/{rosterId}": {
+      "schema": {
+        "$ref": "#/entities/RosterBoard"
+      },
+      "description": "Publicly readable single-document Sunday ministry display boards (default doc id: 'main'). Only verified admins can write updates."
+    },
+    "/admins/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AdminRecord"
+      },
+      "description": "Authorized editor UIDs allowed to modify cloud rosters. Managed solely by existing verified admins."
+    }
+  }
+}

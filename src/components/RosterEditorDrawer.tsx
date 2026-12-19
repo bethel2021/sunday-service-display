@@ -1,0 +1,1275 @@
+import React, {useRef, useState} from 'react';
+import type {User} from 'firebase/auth';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Cloud,
+  CloudOff,
+  Copy,
+  Download,
+  FileSpreadsheet,
+  LogIn,
+  LogOut,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Trash2,
+  Upload,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import {
+  AppState,
+  ChurchProfile,
+  MinistryGroup,
+  MinistryRole,
+  ServiceSession,
+  ThemePalette,
+} from '../types/roster';
+import {grantAdminAccess} from '../firebase';
+import {createId, exportSessionAsCsv, exportStateAsJson} from '../utils/storage';
+
+interface RosterEditorDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  state: AppState;
+  activeSession: ServiceSession;
+  onUpdateProfile: (profile: Partial<ChurchProfile>) => void;
+  onSelectSession: (id: string) => void;
+  onUpdateSession: (sessionId: string, updater: (s: ServiceSession) => ServiceSession) => void;
+  onAddSession: (name: string) => void;
+  onDuplicateSession: (sessionId: string) => void;
+  onDeleteSession: (sessionId: string) => void;
+  onImportState: (nextState: AppState) => void;
+  onResetDefault: () => void;
+  theme: ThemePalette;
+  accent: string;
+  roomId: string;
+  authUser: User | null;
+  isAdmin: boolean;
+  syncStatus: 'connecting' | 'synced' | 'saving' | 'offline' | 'error';
+  syncError: string | null;
+  lastSyncedAt: number | null;
+  onSignIn: () => Promise<void>;
+  onSignOut: () => Promise<void>;
+  onForceSync: () => Promise<void>;
+}
+
+type EditorTab = 'roster' | 'header' | 'data';
+
+export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
+  open,
+  onClose,
+  state,
+  activeSession,
+  onUpdateProfile,
+  onSelectSession,
+  onUpdateSession,
+  onAddSession,
+  onDuplicateSession,
+  onDeleteSession,
+  onImportState,
+  onResetDefault,
+  theme,
+  accent,
+  roomId,
+  authUser,
+  isAdmin,
+  syncStatus,
+  syncError,
+  lastSyncedAt,
+  onSignIn,
+  onSignOut,
+  onForceSync,
+}) => {
+  const [activeTab, setActiveTab] = useState<EditorTab>('roster');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [expandedGroupId, setExpandedGroupId] = useState<string>(
+    activeSession.groups[0]?.id || ''
+  );
+  const [newGroupName, setNewGroupName] = useState('');
+  const [newAnnouncement, setNewAnnouncement] = useState('');
+  const [newSessionName, setNewSessionName] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedUid, setCopiedUid] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [adminUidInput, setAdminUidInput] = useState('');
+  const [adminNameInput, setAdminNameInput] = useState('');
+  const importRef = useRef<HTMLInputElement>(null);
+
+  if (!open) return null;
+
+  const panelBg = theme.isDark ? '#121A2A' : '#FFFFFF';
+  const subtleBg = theme.isDark ? 'rgba(255,255,255,0.045)' : 'rgba(15,23,42,0.04)';
+  const inputBg = theme.isDark ? 'rgba(15,23,42,0.65)' : '#F8FAFC';
+
+  const inputStyle: React.CSSProperties = {
+    backgroundColor: inputBg,
+    color: theme.textPrimary,
+    border: `1px solid ${theme.border}`,
+  };
+
+  const showToast = (msg: string) => {
+    setFeedback(msg);
+    setTimeout(() => setFeedback(null), 2600);
+  };
+
+  const mutateGroups = (fn: (groups: MinistryGroup[]) => MinistryGroup[]) => {
+    onUpdateSession(activeSession.id, (s) => ({
+      ...s,
+      groups: fn(s.groups),
+    }));
+  };
+
+  const handleAddGroup = () => {
+    const trimmed = newGroupName.trim();
+    if (!trimmed) return;
+    const id = createId('g');
+    mutateGroups((groups) => [
+      ...groups,
+      {
+        id,
+        name: trimmed,
+        subtitle: '',
+        roles: [
+          {
+            id: createId('r'),
+            title: '组长 / 协调',
+            leader: '',
+            members: [],
+            note: '',
+            status: 'needed',
+          },
+        ],
+      },
+    ]);
+    setExpandedGroupId(id);
+    setNewGroupName('');
+    showToast(`已新增事工组：${trimmed}`);
+  };
+
+  const handleMoveGroup = (index: number, dir: -1 | 1) => {
+    mutateGroups((groups) => {
+      const target = index + dir;
+      if (target < 0 || target >= groups.length) return groups;
+      const copy = [...groups];
+      [copy[index], copy[target]] = [copy[target], copy[index]];
+      return copy;
+    });
+  };
+
+  const handleDeleteGroup = (groupId: string) => {
+    mutateGroups((groups) => groups.filter((g) => g.id !== groupId));
+    showToast('已删除该事工组');
+  };
+
+  const handleAddRole = (groupId: string) => {
+    mutateGroups((groups) =>
+      groups.map((g) => {
+        if (g.id !== groupId) return g;
+        return {
+          ...g,
+          roles: [
+            ...g.roles,
+            {
+              id: createId('r'),
+              title: '新岗位',
+              leader: '',
+              members: [],
+              note: '',
+              status: 'needed',
+            },
+          ],
+        };
+      })
+    );
+  };
+
+  const handleUpdateRole = (
+    groupId: string,
+    roleId: string,
+    patch: Partial<MinistryRole>
+  ) => {
+    mutateGroups((groups) =>
+      groups.map((g) => {
+        if (g.id !== groupId) return g;
+        return {
+          ...g,
+          roles: g.roles.map((r) => (r.id === roleId ? {...r, ...patch} : r)),
+        };
+      })
+    );
+  };
+
+  const handleMoveRole = (groupId: string, roleIdx: number, dir: -1 | 1) => {
+    mutateGroups((groups) =>
+      groups.map((g) => {
+        if (g.id !== groupId) return g;
+        const target = roleIdx + dir;
+        if (target < 0 || target >= g.roles.length) return g;
+        const copy = [...g.roles];
+        [copy[roleIdx], copy[target]] = [copy[target], copy[roleIdx]];
+        return {...g, roles: copy};
+      })
+    );
+  };
+
+  const handleDeleteRole = (groupId: string, roleId: string) => {
+    mutateGroups((groups) =>
+      groups.map((g) => {
+        if (g.id !== groupId) return g;
+        return {...g, roles: g.roles.filter((r) => r.id !== roleId)};
+      })
+    );
+  };
+
+  const handleImportJson = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result)) as AppState;
+        if (!parsed.sessions || !Array.isArray(parsed.sessions) || parsed.sessions.length === 0) {
+          showToast('文件格式无效，缺少场次数据');
+          return;
+        }
+        onImportState(parsed);
+        showToast('已成功导入服事数据');
+      } catch {
+        showToast('无法解析 JSON 文件');
+      }
+    };
+    reader.readAsText(file);
+    event.target.value = '';
+  };
+
+  const handleCopyProjectionLink = async () => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('mode', 'screen');
+    url.searchParams.set('room', roomId);
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      setCopiedLink(true);
+      showToast('已复制大屏投放链接，可在任意电视或电脑浏览器打开');
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      showToast('当前环境不支持自动复制，请手动复制地址栏链接');
+    }
+  };
+
+  const handleCopyUid = async () => {
+    if (!authUser) return;
+    try {
+      await navigator.clipboard.writeText(authUser.uid);
+      setCopiedUid(true);
+      showToast('已复制您的用户 UID');
+      setTimeout(() => setCopiedUid(false), 2000);
+    } catch {
+      showToast('无法自动复制，请手动选中复制');
+    }
+  };
+
+  const handleSignInClick = async () => {
+    setAuthBusy(true);
+    try {
+      await onSignIn();
+      showToast('登录成功，已连接云端实时同步');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '登录取消或失败';
+      showToast(`登录未完成：${msg}`);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleGrantAdmin = async () => {
+    if (!authUser || !isAdmin) return;
+    if (!adminUidInput.trim()) {
+      showToast('请输入授权同工的用户 UID');
+      return;
+    }
+    try {
+      await grantAdminAccess(adminUidInput, adminNameInput, authUser);
+      setAdminUidInput('');
+      setAdminNameInput('');
+      showToast('已成功授予该同工云端编辑权限');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '授权失败，请核对 UID 格式');
+    }
+  };
+
+  const formatSyncTime = (ms: number | null) => {
+    if (!ms) return '';
+    const d = new Date(ms);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+  };
+
+  const lowerQuery = searchTerm.trim().toLowerCase();
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end">
+      <div
+        className="absolute inset-0 bg-black/45 backdrop-blur-[2px]"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+
+      <aside
+        className="relative z-10 w-full max-w-[560px] h-full flex flex-col shadow-2xl"
+        style={{
+          backgroundColor: panelBg,
+          color: theme.textPrimary,
+          borderLeft: `1px solid ${theme.border}`,
+        }}
+        aria-label="服事人员与场次管理"
+      >
+        {/* Header */}
+        <div
+          className="shrink-0 px-6 py-4 flex items-center justify-between"
+          style={{borderBottom: `1px solid ${theme.border}`}}
+        >
+          <div>
+            <h2 className="text-base font-semibold tracking-wide">服事人员与内容管理</h2>
+            <p className="text-xs mt-0.5" style={{color: theme.textMuted}}>
+              {authUser && isAdmin
+                ? '已登录管理员，修改将自动同步至所有终端大屏'
+                : '登录管理员账号后，修改可跨设备实时推送到大屏'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer"
+            style={{color: theme.textSecondary, backgroundColor: subtleBg}}
+            aria-label="关闭编辑面板"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Cloud sync auth bar */}
+        <div
+          className="shrink-0 px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+          style={{
+            backgroundColor: subtleBg,
+            borderBottom: `1px solid ${theme.border}`,
+          }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {syncStatus === 'error' || syncStatus === 'offline' ? (
+              <CloudOff className="w-3.5 h-3.5 shrink-0" style={{color: theme.statusNeeded}} />
+            ) : (
+              <Cloud
+                className="w-3.5 h-3.5 shrink-0"
+                style={{color: authUser && isAdmin ? theme.statusConfirmed : accent}}
+              />
+            )}
+            <span className="truncate" style={{color: theme.textSecondary}}>
+              {syncStatus === 'saving'
+                ? '正在同步至云端…'
+                : syncStatus === 'error'
+                  ? syncError || '云端同步异常'
+                  : authUser
+                    ? isAdmin
+                      ? `云端已同步${lastSyncedAt ? ` · ${formatSyncTime(lastSyncedAt)}` : ''}`
+                      : '当前账号仅本地预览（无云端写入权限）'
+                    : syncStatus === 'synced'
+                      ? `正在实时接收云端大屏${lastSyncedAt ? ` · ${formatSyncTime(lastSyncedAt)}` : ''}`
+                      : '正在连接云端…'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {authUser && isAdmin && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await onForceSync();
+                    showToast('已推送最新名单到云端');
+                  } catch {
+                    showToast('同步失败，请稍后重试');
+                  }
+                }}
+                className="px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1 cursor-pointer"
+                style={{backgroundColor: panelBg, color: theme.textPrimary, border: `1px solid ${theme.border}`}}
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>立即同步</span>
+              </button>
+            )}
+
+            {authUser ? (
+              <button
+                type="button"
+                onClick={async () => {
+                  await onSignOut();
+                  showToast('已退出管理员账号');
+                }}
+                className="px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1 cursor-pointer"
+                style={{color: theme.textMuted}}
+              >
+                <LogOut className="w-3 h-3" />
+                <span>退出</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={handleSignInClick}
+                className="px-3 py-1 rounded text-xs font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                style={{backgroundColor: accent, color: theme.accentTextOnFill}}
+              >
+                <LogIn className="w-3 h-3" />
+                <span>{authBusy ? '登录中…' : '管理员登录'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Inline feedback toast */}
+        {feedback && (
+          <div
+            className="shrink-0 px-6 py-2 text-xs font-medium"
+            style={{backgroundColor: accent, color: theme.accentTextOnFill}}
+          >
+            {feedback}
+          </div>
+        )}
+
+        {/* Tabs */}
+        <div
+          className="shrink-0 px-6 pt-3 pb-3 flex gap-1"
+          style={{borderBottom: `1px solid ${theme.border}`}}
+        >
+          {(
+            [
+              {id: 'roster', label: '事工与名单'},
+              {id: 'header', label: '堂次与公告'},
+              {id: 'data', label: '云端与投屏'},
+            ] as {id: EditorTab; label: string}[]
+          ).map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className="flex-1 py-2 text-sm font-medium rounded-md whitespace-nowrap cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: active ? accent : subtleBg,
+                  color: active ? theme.accentTextOnFill : theme.textSecondary,
+                }}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Content */}
+        <div className="flex-1 overflow-y-auto roster-scroll px-6 py-5 space-y-5">
+          {activeTab === 'roster' && (
+            <>
+              {/* Active session selector & search */}
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                  {state.sessions.map((s) => {
+                    const active = s.id === activeSession.id;
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectSession(s.id);
+                          setExpandedGroupId(s.groups[0]?.id || '');
+                        }}
+                        className="px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+                        style={{
+                          backgroundColor: active ? accent : subtleBg,
+                          color: active ? theme.accentTextOnFill : theme.textSecondary,
+                        }}
+                      >
+                        {s.name}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="relative">
+                  <Search
+                    className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    style={{color: theme.textMuted}}
+                  />
+                  <input
+                    type="text"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    placeholder="搜索事工组、岗位名称或同工姓名…"
+                    className="w-full pl-9 pr-3 py-2 text-sm rounded-md outline-none"
+                    style={inputStyle}
+                  />
+                </div>
+              </div>
+
+              {/* Group accordions */}
+              <div className="space-y-3">
+                {activeSession.groups.map((group, gIdx) => {
+                  const matchesSearch =
+                    !lowerQuery ||
+                    group.name.toLowerCase().includes(lowerQuery) ||
+                    group.roles.some(
+                      (r) =>
+                        r.title.toLowerCase().includes(lowerQuery) ||
+                        r.leader.toLowerCase().includes(lowerQuery) ||
+                        r.members.some((m) => m.toLowerCase().includes(lowerQuery))
+                    );
+
+                  if (!matchesSearch) return null;
+
+                  const isExpanded = lowerQuery ? true : expandedGroupId === group.id;
+
+                  return (
+                    <div
+                      key={group.id}
+                      className="rounded-lg overflow-hidden"
+                      style={{border: `1px solid ${theme.border}`, backgroundColor: subtleBg}}
+                    >
+                      {/* Group header bar */}
+                      <div className="px-4 py-3 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedGroupId(isExpanded ? '' : group.id)
+                          }
+                          className="flex-1 text-left flex items-center gap-2 min-w-0 cursor-pointer"
+                        >
+                          <span
+                            className="tabular-nums text-xs font-semibold shrink-0"
+                            style={{color: accent}}
+                          >
+                            {String(gIdx + 1).padStart(2, '0')}
+                          </span>
+                          <span className="text-sm font-semibold truncate">{group.name}</span>
+                          <span
+                            className="text-xs tabular-nums shrink-0"
+                            style={{color: theme.textMuted}}
+                          >
+                            ({group.roles.length} 岗)
+                          </span>
+                        </button>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleMoveGroup(gIdx, -1)}
+                            disabled={gIdx === 0}
+                            className="w-7 h-7 rounded flex items-center justify-center cursor-pointer disabled:opacity-30"
+                            style={{color: theme.textSecondary}}
+                            title="上移组别"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleMoveGroup(gIdx, 1)}
+                            disabled={gIdx === activeSession.groups.length - 1}
+                            className="w-7 h-7 rounded flex items-center justify-center cursor-pointer disabled:opacity-30"
+                            style={{color: theme.textSecondary}}
+                            title="下移组别"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteGroup(group.id)}
+                            className="w-7 h-7 rounded flex items-center justify-center cursor-pointer hover:opacity-80"
+                            style={{color: theme.statusNeeded}}
+                            title="删除组别"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {isExpanded && (
+                        <div
+                          className="px-4 pb-4 pt-3 space-y-3"
+                          style={{borderTop: `1px solid ${theme.border}`}}
+                        >
+                          {/* Group metadata inputs */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <input
+                              type="text"
+                              value={group.name}
+                              onChange={(e) =>
+                                mutateGroups((gs) =>
+                                  gs.map((item) =>
+                                    item.id === group.id ? {...item, name: e.target.value} : item
+                                  )
+                                )
+                              }
+                              placeholder="组别名称"
+                              className="px-2.5 py-1.5 text-sm rounded-md outline-none"
+                              style={inputStyle}
+                            />
+                            <input
+                              type="text"
+                              value={group.subtitle || ''}
+                              onChange={(e) =>
+                                mutateGroups((gs) =>
+                                  gs.map((item) =>
+                                    item.id === group.id
+                                      ? {...item, subtitle: e.target.value}
+                                      : item
+                                  )
+                                )
+                              }
+                              placeholder="副标题 / 集合时间提醒"
+                              className="px-2.5 py-1.5 text-sm rounded-md outline-none"
+                              style={inputStyle}
+                            />
+                          </div>
+
+                          {/* Roles list */}
+                          <div className="space-y-2.5 pt-1">
+                            {group.roles.map((role, rIdx) => {
+                              const roleMatch =
+                                !lowerQuery ||
+                                role.title.toLowerCase().includes(lowerQuery) ||
+                                role.leader.toLowerCase().includes(lowerQuery) ||
+                                role.members.some((m) => m.toLowerCase().includes(lowerQuery));
+                              if (!roleMatch) return null;
+
+                              return (
+                                <div
+                                  key={role.id}
+                                  className="p-2.5 rounded-md flex items-center gap-2"
+                                  style={{
+                                    backgroundColor: theme.isDark
+                                      ? 'rgba(0,0,0,0.2)'
+                                      : '#FFFFFF',
+                                    border: `1px solid ${theme.border}`,
+                                  }}
+                                >
+                                  <span
+                                    className="tabular-nums text-xs font-medium shrink-0 w-5 text-center"
+                                    style={{color: accent}}
+                                  >
+                                    {String(rIdx + 1).padStart(2, '0')}
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={role.title}
+                                    onChange={(e) =>
+                                      handleUpdateRole(group.id, role.id, {
+                                        title: e.target.value,
+                                      })
+                                    }
+                                    placeholder="岗位名称"
+                                    className="w-[34%] min-w-0 px-2.5 py-1.5 text-sm font-medium rounded outline-none"
+                                    style={inputStyle}
+                                  />
+                                  <input
+                                    type="text"
+                                    value={[
+                                      role.leader.trim(),
+                                      ...role.members.map((m) => m.trim()).filter(Boolean),
+                                    ]
+                                      .filter(Boolean)
+                                      .join('、')}
+                                    onChange={(e) =>
+                                      handleUpdateRole(group.id, role.id, {
+                                        leader: e.target.value,
+                                        members: [],
+                                        note: '',
+                                        status: 'confirmed',
+                                      })
+                                    }
+                                    placeholder="服事人员（多人用顿号分隔）"
+                                    className="flex-1 min-w-0 px-2.5 py-1.5 text-sm rounded outline-none"
+                                    style={inputStyle}
+                                  />
+                                  <div className="flex items-center shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleMoveRole(group.id, rIdx, -1)}
+                                      disabled={rIdx === 0}
+                                      className="w-6 h-7 rounded flex items-center justify-center cursor-pointer disabled:opacity-25"
+                                      style={{color: theme.textMuted}}
+                                      title="上移岗位"
+                                    >
+                                      <ArrowUp className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleMoveRole(group.id, rIdx, 1)}
+                                      disabled={rIdx === group.roles.length - 1}
+                                      className="w-6 h-7 rounded flex items-center justify-center cursor-pointer disabled:opacity-25"
+                                      style={{color: theme.textMuted}}
+                                      title="下移岗位"
+                                    >
+                                      <ArrowDown className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteRole(group.id, role.id)}
+                                      className="w-6 h-7 rounded flex items-center justify-center cursor-pointer"
+                                      style={{color: theme.statusNeeded}}
+                                      title="删除岗位"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleAddRole(group.id)}
+                            className="w-full py-2 text-xs font-medium rounded-md flex items-center justify-center gap-1.5 cursor-pointer"
+                            style={{
+                              border: `1px dashed ${theme.border}`,
+                              color: accent,
+                            }}
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>添加岗位</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Add new ministry group */}
+              <div
+                className="pt-3 flex items-center gap-2"
+                style={{borderTop: `1px solid ${theme.border}`}}
+              >
+                <input
+                  type="text"
+                  value={newGroupName}
+                  onChange={(e) => setNewGroupName(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleAddGroup()}
+                  placeholder="输入新事工组名称（如：翻译事工）"
+                  className="flex-1 px-3 py-2 text-sm rounded-md outline-none"
+                  style={inputStyle}
+                />
+                <button
+                  type="button"
+                  onClick={handleAddGroup}
+                  className="px-4 py-2 text-sm font-medium rounded-md flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  style={{backgroundColor: accent, color: theme.accentTextOnFill}}
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>新增组别</span>
+                </button>
+              </div>
+            </>
+          )}
+
+          {activeTab === 'header' && (
+            <>
+              {/* Church identity */}
+              <section className="space-y-3">
+                <h3 className="text-xs font-medium tracking-wider" style={{color: theme.textMuted}}>
+                  教会抬头与经文
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
+                      教会名称
+                    </label>
+                    <input
+                      type="text"
+                      value={state.profile.name}
+                      onChange={(e) => onUpdateProfile({name: e.target.value})}
+                      className="w-full px-3 py-2 text-sm rounded-md outline-none"
+                      style={inputStyle}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
+                      大屏主标题
+                    </label>
+                    <input
+                      type="text"
+                      value={state.profile.eventTitle}
+                      onChange={(e) => onUpdateProfile({eventTitle: e.target.value})}
+                      className="w-full px-3 py-2 text-sm rounded-md outline-none"
+                      style={inputStyle}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
+                    主日经文
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={state.profile.scripture}
+                    onChange={(e) => onUpdateProfile({scripture: e.target.value})}
+                    className="w-full px-3 py-2 text-sm rounded-md outline-none resize-none"
+                    style={inputStyle}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
+                    经文出处
+                  </label>
+                  <input
+                    type="text"
+                    value={state.profile.scriptureRef}
+                    onChange={(e) => onUpdateProfile({scriptureRef: e.target.value})}
+                    className="w-full px-3 py-2 text-sm rounded-md outline-none"
+                    style={inputStyle}
+                  />
+                </div>
+              </section>
+
+              {/* Current session details */}
+              <section
+                className="space-y-3 pt-4"
+                style={{borderTop: `1px solid ${theme.border}`}}
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-medium tracking-wider" style={{color: theme.textMuted}}>
+                    当前场次信息
+                  </h3>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDuplicateSession(activeSession.id);
+                        showToast('已复制当前场次');
+                      }}
+                      className="text-xs px-2.5 py-1 rounded cursor-pointer"
+                      style={{backgroundColor: subtleBg, color: theme.textSecondary}}
+                    >
+                      复制场次
+                    </button>
+                    {state.sessions.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDeleteSession(activeSession.id);
+                          showToast('已删除场次');
+                        }}
+                        className="text-xs px-2.5 py-1 rounded cursor-pointer"
+                        style={{backgroundColor: subtleBg, color: theme.statusNeeded}}
+                      >
+                        删除
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
+                      场次名称
+                    </label>
+                    <input
+                      type="text"
+                      value={activeSession.name}
+                      onChange={(e) =>
+                        onUpdateSession(activeSession.id, (s) => ({...s, name: e.target.value}))
+                      }
+                      className="w-full px-3 py-2 text-sm rounded-md outline-none"
+                      style={inputStyle}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
+                      聚会时间
+                    </label>
+                    <input
+                      type="text"
+                      value={activeSession.timeRange}
+                      onChange={(e) =>
+                        onUpdateSession(activeSession.id, (s) => ({
+                          ...s,
+                          timeRange: e.target.value,
+                        }))
+                      }
+                      className="w-full px-3 py-2 text-sm rounded-md outline-none"
+                      style={inputStyle}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
+                      日期标注
+                    </label>
+                    <input
+                      type="text"
+                      value={activeSession.dateLabel}
+                      onChange={(e) =>
+                        onUpdateSession(activeSession.id, (s) => ({
+                          ...s,
+                          dateLabel: e.target.value,
+                        }))
+                      }
+                      className="w-full px-3 py-2 text-sm rounded-md outline-none"
+                      style={inputStyle}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
+                      聚会地点
+                    </label>
+                    <input
+                      type="text"
+                      value={activeSession.location}
+                      onChange={(e) =>
+                        onUpdateSession(activeSession.id, (s) => ({
+                          ...s,
+                          location: e.target.value,
+                        }))
+                      }
+                      className="w-full px-3 py-2 text-sm rounded-md outline-none"
+                      style={inputStyle}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
+                      证道题目
+                    </label>
+                    <input
+                      type="text"
+                      value={activeSession.sermonTitle || ''}
+                      onChange={(e) =>
+                        onUpdateSession(activeSession.id, (s) => ({
+                          ...s,
+                          sermonTitle: e.target.value,
+                        }))
+                      }
+                      className="w-full px-3 py-2 text-sm rounded-md outline-none"
+                      style={inputStyle}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
+                      讲员
+                    </label>
+                    <input
+                      type="text"
+                      value={activeSession.speaker || ''}
+                      onChange={(e) =>
+                        onUpdateSession(activeSession.id, (s) => ({
+                          ...s,
+                          speaker: e.target.value,
+                        }))
+                      }
+                      className="w-full px-3 py-2 text-sm rounded-md outline-none"
+                      style={inputStyle}
+                    />
+                  </div>
+                </div>
+
+                {/* Add session */}
+                <div className="flex gap-2 pt-2">
+                  <input
+                    type="text"
+                    value={newSessionName}
+                    onChange={(e) => setNewSessionName(e.target.value)}
+                    placeholder="新增场次名称（如：第三堂 · 晚堂崇拜）"
+                    className="flex-1 px-3 py-2 text-xs rounded-md outline-none"
+                    style={inputStyle}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const trimmed = newSessionName.trim();
+                      if (!trimmed) return;
+                      onAddSession(trimmed);
+                      setNewSessionName('');
+                      showToast(`已新增场次：${trimmed}`);
+                    }}
+                    className="px-3 py-2 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer"
+                    style={{backgroundColor: subtleBg, color: accent, border: `1px solid ${theme.border}`}}
+                  >
+                    + 新增场次
+                  </button>
+                </div>
+              </section>
+
+              {/* Announcements ticker editor */}
+              <section
+                className="space-y-3 pt-4"
+                style={{borderTop: `1px solid ${theme.border}`}}
+              >
+                <h3 className="text-xs font-medium tracking-wider" style={{color: theme.textMuted}}>
+                  底部滚动通知提醒
+                </h3>
+                <div className="space-y-2">
+                  {state.profile.announcements.map((item, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={item}
+                        onChange={(e) => {
+                          const next = [...state.profile.announcements];
+                          next[idx] = e.target.value;
+                          onUpdateProfile({announcements: next});
+                        }}
+                        className="flex-1 px-3 py-2 text-xs rounded-md outline-none"
+                        style={inputStyle}
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateProfile({
+                            announcements: state.profile.announcements.filter((_, i) => i !== idx),
+                          })
+                        }
+                        className="w-8 h-8 rounded flex items-center justify-center cursor-pointer"
+                        style={{color: theme.statusNeeded}}
+                        aria-label="删除通知"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newAnnouncement}
+                    onChange={(e) => setNewAnnouncement(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && newAnnouncement.trim()) {
+                        onUpdateProfile({
+                          announcements: [...state.profile.announcements, newAnnouncement.trim()],
+                        });
+                        setNewAnnouncement('');
+                      }
+                    }}
+                    placeholder="添加一条新的滚动通知…"
+                    className="flex-1 px-3 py-2 text-xs rounded-md outline-none"
+                    style={inputStyle}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!newAnnouncement.trim()) return;
+                      onUpdateProfile({
+                        announcements: [...state.profile.announcements, newAnnouncement.trim()],
+                      });
+                      setNewAnnouncement('');
+                    }}
+                    className="px-3.5 py-2 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap"
+                    style={{backgroundColor: accent, color: theme.accentTextOnFill}}
+                  >
+                    添加
+                  </button>
+                </div>
+              </section>
+            </>
+          )}
+
+          {activeTab === 'data' && (
+            <>
+              {/* Multi-device cloud sync */}
+              <section
+                className="p-4 rounded-lg space-y-3"
+                style={{backgroundColor: subtleBg, border: `1px solid ${theme.border}`}}
+              >
+                <h3 className="text-sm font-semibold">跨终端云端实时同步（支持 GitHub Pages）</h3>
+                <p className="text-xs leading-relaxed" style={{color: theme.textSecondary}}>
+                  将下方「纯净大屏链接」在另一台电脑、电视大屏或投影仪浏览器中打开即可自动接收实时更新（大屏端无需登录）。管理员在手机或电脑上修改同工名字后，所有打开的大屏都会自动刷新。
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyProjectionLink}
+                    className="px-4 py-2 text-xs font-semibold rounded-md flex items-center gap-2 cursor-pointer"
+                    style={{backgroundColor: accent, color: theme.accentTextOnFill}}
+                  >
+                    {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedLink ? '已复制纯净大屏链接' : '复制纯净大屏链接'}</span>
+                  </button>
+                  <span className="text-xs tabular-nums" style={{color: theme.textMuted}}>
+                    频道：{roomId}
+                  </span>
+                </div>
+              </section>
+
+              {/* Show non-admin UID helper so owner can authorize them */}
+              {authUser && !isAdmin && (
+                <section
+                  className="p-4 rounded-lg space-y-2"
+                  style={{backgroundColor: subtleBg, border: `1px solid ${theme.border}`}}
+                >
+                  <div className="text-xs font-semibold">申请协作编辑权限</div>
+                  <p className="text-xs leading-relaxed" style={{color: theme.textMuted}}>
+                    当前账号仅具有查看权限。请复制下方 UID 发送给教会主管理员进行授权：
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <code
+                      className="flex-1 px-2.5 py-1.5 text-xs rounded truncate select-all"
+                      style={inputStyle}
+                    >
+                      {authUser.uid}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={handleCopyUid}
+                      className="px-3 py-1.5 text-xs font-medium rounded cursor-pointer whitespace-nowrap"
+                      style={{backgroundColor: panelBg, border: `1px solid ${theme.border}`, color: theme.textPrimary}}
+                    >
+                      {copiedUid ? '已复制' : '复制 UID'}
+                    </button>
+                  </div>
+                </section>
+              )}
+
+              {/* Admin delegation panel */}
+              {authUser && isAdmin && (
+                <section
+                  className="p-4 rounded-lg space-y-3"
+                  style={{backgroundColor: subtleBg, border: `1px solid ${theme.border}`}}
+                >
+                  <div className="flex items-center gap-1.5 text-sm font-semibold">
+                    <UserPlus className="w-4 h-4" style={{color: accent}} />
+                    <span>授权其他同工协同编辑</span>
+                  </div>
+                  <p className="text-xs" style={{color: theme.textMuted}}>
+                    输入已登录同工的用户 UID 与称呼，即可授予其云端修改权限。
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={adminUidInput}
+                      onChange={(e) => setAdminUidInput(e.target.value)}
+                      placeholder="粘贴同工用户 UID"
+                      className="px-2.5 py-1.5 text-xs rounded-md outline-none"
+                      style={inputStyle}
+                    />
+                    <input
+                      type="text"
+                      value={adminNameInput}
+                      onChange={(e) => setAdminNameInput(e.target.value)}
+                      placeholder="同工称呼（如：李弟兄）"
+                      className="px-2.5 py-1.5 text-xs rounded-md outline-none"
+                      style={inputStyle}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleGrantAdmin}
+                    className="px-3.5 py-1.5 text-xs font-semibold rounded-md cursor-pointer"
+                    style={{backgroundColor: panelBg, border: `1px solid ${theme.border}`, color: accent}}
+                  >
+                    添加授权同工
+                  </button>
+                </section>
+              )}
+
+              {/* Export & Import */}
+              <section className="space-y-3">
+                <h3 className="text-xs font-medium tracking-wider" style={{color: theme.textMuted}}>
+                  备份与表格导出
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => exportSessionAsCsv(activeSession)}
+                    className="py-3 px-4 rounded-lg text-sm font-medium flex items-center justify-center gap-2 cursor-pointer"
+                    style={{backgroundColor: subtleBg, border: `1px solid ${theme.border}`, color: theme.textPrimary}}
+                  >
+                    <FileSpreadsheet className="w-4 h-4" />
+                    <span>导出当前场次 CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => exportStateAsJson(state)}
+                    className="py-3 px-4 rounded-lg text-sm font-medium flex items-center justify-center gap-2 cursor-pointer"
+                    style={{backgroundColor: subtleBg, border: `1px solid ${theme.border}`, color: theme.textPrimary}}
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>备份全部配置 JSON</span>
+                  </button>
+                </div>
+
+                <input
+                  ref={importRef}
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={handleImportJson}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => importRef.current?.click()}
+                  className="w-full py-3 px-4 rounded-lg text-sm font-medium flex items-center justify-center gap-2 cursor-pointer"
+                  style={{border: `1px dashed ${theme.border}`, color: theme.textSecondary}}
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>导入 JSON 备份文件</span>
+                </button>
+              </section>
+
+              {/* Reset sample data */}
+              <section className="pt-4 space-y-3" style={{borderTop: `1px solid ${theme.border}`}}>
+                <h3 className="text-xs font-medium tracking-wider" style={{color: theme.textMuted}}>
+                  恢复示例数据
+                </h3>
+                {!confirmReset ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(true)}
+                    className="px-4 py-2 text-xs font-medium rounded-md flex items-center gap-1.5 cursor-pointer"
+                    style={{backgroundColor: subtleBg, color: theme.statusNeeded, border: `1px solid ${theme.border}`}}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>重置为默认示例名单与样式</span>
+                  </button>
+                ) : (
+                  <div
+                    className="p-3 rounded-lg flex items-center justify-between gap-3"
+                    style={{border: `1px solid ${theme.statusNeeded}`, backgroundColor: subtleBg}}
+                  >
+                    <span className="text-xs" style={{color: theme.textPrimary}}>
+                      确认清空当前修改并恢复示例数据吗？
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmReset(false)}
+                        className="px-3 py-1.5 text-xs rounded cursor-pointer"
+                        style={{color: theme.textSecondary}}
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onResetDefault();
+                          setConfirmReset(false);
+                          showToast('已恢复默认示例数据');
+                        }}
+                        className="px-3 py-1.5 text-xs font-semibold rounded text-white cursor-pointer"
+                        style={{backgroundColor: '#9B2226'}}
+                      >
+                        确认重置
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+};

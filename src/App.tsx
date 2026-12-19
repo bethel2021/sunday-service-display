@@ -1,0 +1,1136 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import type {User} from 'firebase/auth';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Maximize2,
+  Minimize2,
+  Minus,
+  Pause,
+  Play,
+  Plus,
+  SlidersHorizontal,
+  Users,
+} from 'lucide-react';
+import {AnnouncementTicker} from './components/AnnouncementTicker';
+import {BroadcastListView} from './components/BroadcastListView';
+import {DisplayHeader} from './components/DisplayHeader';
+import {MinistryGroupCard} from './components/MinistryGroupCard';
+import {RosterEditorDrawer} from './components/RosterEditorDrawer';
+import {SettingsDrawer} from './components/SettingsDrawer';
+import {DEFAULT_APP_STATE, THEMES} from './data/defaults';
+import {
+  checkUserIsAdmin,
+  getActiveRoomId,
+  saveCloudRoster,
+  signInWithGoogle,
+  signOutUser,
+  subscribeAuth,
+  subscribeCloudRoster,
+  testConnection,
+} from './firebase';
+import {
+  AppState,
+  ChurchProfile,
+  DisplaySettings,
+  ServiceSession,
+} from './types/roster';
+import {
+  countSessionStats,
+  createId,
+  loadAppState,
+  saveAppState,
+  STORAGE_KEY,
+  SYNC_CHANNEL_NAME,
+} from './utils/storage';
+
+export default function App() {
+  const [state, setState] = useState<AppState>(() => loadAppState());
+  const [now, setNow] = useState<Date>(() => new Date());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isHoveringMain, setIsHoveringMain] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [spotlightPage, setSpotlightPage] = useState(0);
+  const [pagedProgress, setPagedProgress] = useState(0);
+  const [canAutoScroll, setCanAutoScroll] = useState(false);
+  const [isPureScreenMode] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('mode') === 'screen';
+    } catch {
+      return false;
+    }
+  });
+
+  const [roomId] = useState<string>(() => getActiveRoomId());
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<'connecting' | 'synced' | 'saving' | 'offline' | 'error'>('connecting');
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+
+  const channelRef = useRef<BroadcastChannel | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const firstTrackRef = useRef<HTMLDivElement>(null);
+  const scrollPosRef = useRef<number>(0);
+  const idleTimerRef = useRef<number | null>(null);
+  const isUserInteractingRef = useRef(false);
+  const interactionTimeoutRef = useRef<number | null>(null);
+  const cloudSaveTimerRef = useRef<number | null>(null);
+  const latestStateRef = useRef<AppState>(state);
+  const authUserRef = useRef<User | null>(null);
+  const isAdminRef = useRef<boolean>(false);
+
+  latestStateRef.current = state;
+  authUserRef.current = authUser;
+  isAdminRef.current = isAdmin;
+
+  const {settings, profile, sessions, activeSessionId} = state;
+  const theme = THEMES[settings.themeId] || THEMES['sanctuary-navy'];
+  const accent = settings.customAccent || theme.defaultAccent;
+
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === activeSessionId) || sessions[0],
+    [sessions, activeSessionId]
+  );
+
+  const stats = useMemo(() => countSessionStats(activeSession), [activeSession]);
+
+  // Schedule a debounced Firestore cloud write (admin only; never called from onSnapshot)
+  const scheduleCloudPush = useCallback(
+    (nextState: AppState) => {
+      const user = authUserRef.current;
+      if (!user || !isAdminRef.current) return;
+      if (cloudSaveTimerRef.current) {
+        window.clearTimeout(cloudSaveTimerRef.current);
+      }
+      setSyncStatus('saving');
+      setSyncError(null);
+      cloudSaveTimerRef.current = window.setTimeout(async () => {
+        try {
+          await saveCloudRoster(roomId, nextState, user);
+          setSyncStatus('synced');
+          setLastSyncedAt(Date.now());
+          setSyncError(null);
+        } catch (err) {
+          setSyncStatus('error');
+          const msg = err instanceof Error ? err.message : String(err);
+          setSyncError(
+            msg.includes('Quota exceeded')
+              ? '今日云端写入配额已达上限，将于明日重置'
+              : '云端同步失败，请检查权限或网络'
+          );
+        }
+      }, 900);
+    },
+    [roomId]
+  );
+
+  const handleForceSync = useCallback(async () => {
+    const user = authUserRef.current;
+    if (!user || !isAdminRef.current) return;
+    if (cloudSaveTimerRef.current) {
+      window.clearTimeout(cloudSaveTimerRef.current);
+      cloudSaveTimerRef.current = null;
+    }
+    setSyncStatus('saving');
+    setSyncError(null);
+    try {
+      await saveCloudRoster(roomId, latestStateRef.current, user);
+      setSyncStatus('synced');
+      setLastSyncedAt(Date.now());
+    } catch (err) {
+      setSyncStatus('error');
+      const msg = err instanceof Error ? err.message : String(err);
+      setSyncError(
+        msg.includes('Quota exceeded')
+          ? '今日云端写入配额已达上限，将于明日重置'
+          : '云端同步失败，请检查权限或网络'
+      );
+      throw err;
+    }
+  }, [roomId]);
+
+  const handleSignIn = useCallback(async () => {
+    const user = await signInWithGoogle();
+    setAuthUser(user);
+    const admin = await checkUserIsAdmin(user);
+    setIsAdmin(admin);
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    await signOutUser();
+    setAuthUser(null);
+    setIsAdmin(false);
+  }, []);
+
+  // Apply state updates, save to localStorage, broadcast across tabs, and push to cloud (if admin)
+  const commitState = useCallback(
+    (updater: (prev: AppState) => AppState, skipCloud = false) => {
+      setState((prev) => {
+        const next = {
+          ...updater(prev),
+          updatedAt: Date.now(),
+        };
+        saveAppState(next);
+        try {
+          channelRef.current?.postMessage(next);
+        } catch {
+          // Ignore broadcast errors
+        }
+        if (!skipCloud) {
+          scheduleCloudPush(next);
+        }
+        return next;
+      });
+    },
+    [scheduleCloudPush]
+  );
+
+  const updateSettings = useCallback(
+    (partial: Partial<DisplaySettings>) => {
+      commitState((prev) => ({
+        ...prev,
+        settings: {...prev.settings, ...partial},
+      }));
+    },
+    [commitState]
+  );
+
+  const updateProfile = useCallback(
+    (partial: Partial<ChurchProfile>) => {
+      commitState((prev) => ({
+        ...prev,
+        profile: {...prev.profile, ...partial},
+      }));
+    },
+    [commitState]
+  );
+
+  const selectSession = useCallback(
+    (id: string) => {
+      commitState((prev) => ({...prev, activeSessionId: id}));
+      setSpotlightPage(0);
+      setPagedProgress(0);
+      scrollPosRef.current = 0;
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
+    },
+    [commitState]
+  );
+
+  const updateSession = useCallback(
+    (sessionId: string, updater: (s: ServiceSession) => ServiceSession) => {
+      commitState((prev) => ({
+        ...prev,
+        sessions: prev.sessions.map((s) => (s.id === sessionId ? updater(s) : s)),
+      }));
+    },
+    [commitState]
+  );
+
+  const addSession = useCallback(
+    (name: string) => {
+      const id = createId('session');
+      const newSession: ServiceSession = {
+        id,
+        name,
+        timeRange: '19:00 – 20:30',
+        location: '主堂',
+        dateLabel: '本主日',
+        sermonTitle: '',
+        speaker: '',
+        groups: [
+          {
+            id: createId('g'),
+            name: '讲台与崇拜',
+            subtitle: '开场前 30 分钟预备',
+            roles: [
+              {
+                id: createId('r'),
+                title: '证道讲员',
+                leader: '',
+                members: [],
+                note: '',
+                status: 'needed',
+              },
+            ],
+          },
+        ],
+      };
+      commitState((prev) => ({
+        ...prev,
+        sessions: [...prev.sessions, newSession],
+        activeSessionId: id,
+      }));
+    },
+    [commitState]
+  );
+
+  const duplicateSession = useCallback(
+    (sessionId: string) => {
+      const source = sessions.find((s) => s.id === sessionId);
+      if (!source) return;
+      const copy: ServiceSession = {
+        ...JSON.parse(JSON.stringify(source)),
+        id: createId('session'),
+        name: `${source.name} (副本)`,
+      };
+      commitState((prev) => ({
+        ...prev,
+        sessions: [...prev.sessions, copy],
+        activeSessionId: copy.id,
+      }));
+    },
+    [commitState, sessions]
+  );
+
+  const deleteSession = useCallback(
+    (sessionId: string) => {
+      commitState((prev) => {
+        if (prev.sessions.length <= 1) return prev;
+        const remaining = prev.sessions.filter((s) => s.id !== sessionId);
+        return {
+          ...prev,
+          sessions: remaining,
+          activeSessionId:
+            prev.activeSessionId === sessionId ? remaining[0].id : prev.activeSessionId,
+        };
+      });
+    },
+    [commitState]
+  );
+
+  // Startup Firebase connection check & Auth subscription
+  useEffect(() => {
+    testConnection();
+    const unsubAuth = subscribeAuth(async (user) => {
+      setAuthUser(user);
+      const admin = await checkUserIsAdmin(user);
+      setIsAdmin(admin);
+    });
+    return () => {
+      unsubAuth();
+      if (cloudSaveTimerRef.current) {
+        window.clearTimeout(cloudSaveTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Real-time Firestore cloud subscription (public read so display TVs sync without login)
+  useEffect(() => {
+    setSyncStatus('connecting');
+    const unsub = subscribeCloudRoster(
+      roomId,
+      (payload) => {
+        if (!payload) {
+          setSyncStatus('synced');
+          return;
+        }
+        setState((prev) => {
+          // Preserve locally uploaded base64 backdrop if present on this terminal
+          const keepLocalBackdrop = prev.settings.backdropImageUrl?.startsWith('data:');
+          const merged: AppState = {
+            ...payload.state,
+            settings: {
+              ...payload.state.settings,
+              backdropImageUrl: keepLocalBackdrop
+                ? prev.settings.backdropImageUrl
+                : payload.state.settings.backdropImageUrl,
+            },
+          };
+          saveAppState(merged);
+          try {
+            channelRef.current?.postMessage(merged);
+          } catch {
+            // Ignore broadcast errors
+          }
+          return merged;
+        });
+        setLastSyncedAt(payload.updatedAtMs);
+        setSyncStatus('synced');
+        setSyncError(null);
+      },
+      (err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes('offline')) {
+          setSyncStatus('offline');
+          setSyncError('当前离线，显示本地缓存');
+        } else {
+          setSyncStatus('error');
+          setSyncError('云端读取受限，请稍后重试');
+        }
+      }
+    );
+    return () => unsub();
+  }, [roomId]);
+
+  // Real-time cross-tab sync via BroadcastChannel & storage event
+  useEffect(() => {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(SYNC_CHANNEL_NAME);
+      channelRef.current = ch;
+      ch.onmessage = (event) => {
+        const incoming = event.data as AppState;
+        if (incoming && Array.isArray(incoming.sessions) && incoming.sessions.length > 0) {
+          setState(incoming);
+        }
+      };
+    }
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY && e.newValue) {
+        setState(loadAppState());
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+
+    return () => {
+      channelRef.current?.close();
+      channelRef.current = null;
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
+
+  // Real-time clock tick
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Fullscreen state listener
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Ignore if iframe/browser blocks fullscreen API
+    }
+  }, []);
+
+  // Idle auto-hide floating toolbar
+  const wakeControls = useCallback(() => {
+    setControlsVisible(true);
+    if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
+    if (settings.autoHideControls && !settingsOpen && !editorOpen) {
+      idleTimerRef.current = window.setTimeout(() => {
+        setControlsVisible(false);
+      }, 3200);
+    }
+  }, [settings.autoHideControls, settingsOpen, editorOpen]);
+
+  useEffect(() => {
+    wakeControls();
+    return () => {
+      if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
+    };
+  }, [wakeControls, settings.autoHideControls, settingsOpen, editorOpen]);
+
+  // Measure whether roster overflows viewport height (for seamless continuous loop)
+  useEffect(() => {
+    const measure = () => {
+      const container = scrollContainerRef.current;
+      const track = firstTrackRef.current;
+      if (!container || !track) {
+        setCanAutoScroll(false);
+        return;
+      }
+      setCanAutoScroll(track.offsetHeight > container.clientHeight + 24);
+    };
+
+    measure();
+    const ro = new ResizeObserver(measure);
+    if (scrollContainerRef.current) ro.observe(scrollContainerRef.current);
+    if (firstTrackRef.current) ro.observe(firstTrackRef.current);
+    return () => ro.disconnect();
+  }, [activeSession, settings.layoutMode, settings.gridColumns, settings.fontScale, settings.density, settings.showRoleNotes, settings.showGroupSubtitle, settings.showTicker, settings.showScripture, settings.showClock]);
+
+  // Continuous seamless sub-pixel auto-scroll engine
+  const shouldLoopContinuous =
+    settings.layoutMode !== 'spotlight' &&
+    settings.scrollMode === 'continuous' &&
+    canAutoScroll;
+
+  useEffect(() => {
+    if (!shouldLoopContinuous) return;
+
+    let rafId = 0;
+    let lastTime = performance.now();
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const step = (time: number) => {
+      const dt = Math.min((time - lastTime) / 1000, 0.1);
+      lastTime = time;
+
+      const container = scrollContainerRef.current;
+      const track = firstTrackRef.current;
+      const paused =
+        prefersReduced ||
+        settings.isAutoScrollPaused ||
+        (settings.pauseOnHover && isHoveringMain) ||
+        settingsOpen ||
+        editorOpen ||
+        isUserInteractingRef.current;
+
+      if (container && track && !paused) {
+        const trackHeight = track.offsetHeight;
+        if (trackHeight > 0) {
+          scrollPosRef.current += settings.scrollSpeed * dt;
+          if (scrollPosRef.current >= trackHeight) {
+            scrollPosRef.current -= trackHeight;
+          }
+          container.scrollTop = scrollPosRef.current;
+        }
+      }
+
+      rafId = requestAnimationFrame(step);
+    };
+
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    shouldLoopContinuous,
+    settings.scrollSpeed,
+    settings.isAutoScrollPaused,
+    settings.pauseOnHover,
+    isHoveringMain,
+    settingsOpen,
+    editorOpen,
+  ]);
+
+  // Keep accumulator synced when user scrolls manually with mouse wheel/touch
+  const handleManualScroll = () => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    scrollPosRef.current = container.scrollTop;
+  };
+
+  const handleWheelOrTouch = () => {
+    isUserInteractingRef.current = true;
+    if (interactionTimeoutRef.current) window.clearTimeout(interactionTimeoutRef.current);
+    interactionTimeoutRef.current = window.setTimeout(() => {
+      isUserInteractingRef.current = false;
+    }, 1800);
+  };
+
+  // Build display slices when a session uses a single unified ordered list
+  const gridDisplayItems = useMemo(() => {
+    if (activeSession.groups.length === 1 && activeSession.groups[0].roles.length > 6) {
+      const only = activeSession.groups[0];
+      const cols = settings.gridColumns;
+      const chunkSize = Math.ceil(only.roles.length / cols);
+      const result: {group: typeof only; startRoleIndex: number; hideGroupNumber: boolean}[] = [];
+      for (let i = 0; i < only.roles.length; i += chunkSize) {
+        const slice = only.roles.slice(i, i + chunkSize);
+        const start = i;
+        const end = i + slice.length;
+        result.push({
+          group: {
+            id: `${only.id}-col-${i}`,
+            name: `${only.name} (${String(start + 1).padStart(2, '0')}–${String(end).padStart(2, '0')})`,
+            subtitle: i === 0 ? only.subtitle : undefined,
+            roles: slice,
+          },
+          startRoleIndex: start,
+          hideGroupNumber: true,
+        });
+      }
+      return result;
+    }
+    return activeSession.groups.map((g) => ({
+      group: g,
+      startRoleIndex: 0,
+      hideGroupNumber: false,
+    }));
+  }, [activeSession.groups, settings.gridColumns]);
+
+  // Spotlight & paged auto-rotation
+  const spotlightPages = useMemo(() => {
+    if (activeSession.groups.length === 1 && activeSession.groups[0].roles.length > 6) {
+      const only = activeSession.groups[0];
+      const perCard = 6;
+      const cards: {group: typeof only; startRoleIndex: number; hideGroupNumber: boolean}[] = [];
+      for (let i = 0; i < only.roles.length; i += perCard) {
+        const slice = only.roles.slice(i, i + perCard);
+        const end = i + slice.length;
+        cards.push({
+          group: {
+            id: `${only.id}-sp-${i}`,
+            name: `${only.name} (${String(i + 1).padStart(2, '0')}–${String(end).padStart(2, '0')})`,
+            subtitle: undefined,
+            roles: slice,
+          },
+          startRoleIndex: i,
+          hideGroupNumber: true,
+        });
+      }
+      const pages: typeof cards[] = [];
+      const size = settings.spotlightPerPage;
+      for (let i = 0; i < cards.length; i += size) {
+        pages.push(cards.slice(i, i + size));
+      }
+      return pages;
+    }
+
+    const size = settings.spotlightPerPage;
+    const chunks: {group: (typeof activeSession.groups)[number]; startRoleIndex: number; hideGroupNumber: boolean}[][] = [];
+    for (let i = 0; i < activeSession.groups.length; i += size) {
+      chunks.push(
+        activeSession.groups.slice(i, i + size).map((g) => ({
+          group: g,
+          startRoleIndex: 0,
+          hideGroupNumber: false,
+        }))
+      );
+    }
+    return chunks;
+  }, [activeSession.groups, settings.spotlightPerPage]);
+
+  const safeSpotlightPage = spotlightPage % Math.max(spotlightPages.length, 1);
+
+  // Paged mode for grid/list (smooth scroll by viewport page) OR spotlight slide cycling
+  useEffect(() => {
+    if (settings.scrollMode !== 'paged') {
+      setPagedProgress(0);
+      return;
+    }
+
+    const isPaused =
+      settings.isAutoScrollPaused ||
+      (settings.pauseOnHover && isHoveringMain) ||
+      settingsOpen ||
+      editorOpen;
+
+    if (isPaused) return;
+
+    const intervalMs = settings.pagedIntervalSec * 1000;
+    const tickMs = 100;
+    let elapsed = 0;
+
+    const id = window.setInterval(() => {
+      elapsed += tickMs;
+      setPagedProgress(Math.min(elapsed / intervalMs, 1));
+      if (elapsed >= intervalMs) {
+        elapsed = 0;
+        setPagedProgress(0);
+
+        if (settings.layoutMode === 'spotlight') {
+          setSpotlightPage((p) => (p + 1) % Math.max(spotlightPages.length, 1));
+        } else {
+          const container = scrollContainerRef.current;
+          if (!container) return;
+          const maxScroll = container.scrollHeight - container.clientHeight;
+          if (maxScroll <= 16) return;
+          const stepY = Math.max(container.clientHeight * 0.82, 260);
+          const nextTop = container.scrollTop + stepY;
+          if (container.scrollTop >= maxScroll - 24) {
+            container.scrollTo({top: 0, behavior: 'smooth'});
+          } else {
+            container.scrollTo({top: Math.min(nextTop, maxScroll), behavior: 'smooth'});
+          }
+        }
+      }
+    }, tickMs);
+
+    return () => window.clearInterval(id);
+  }, [
+    settings.scrollMode,
+    settings.pagedIntervalSec,
+    settings.isAutoScrollPaused,
+    settings.pauseOnHover,
+    settings.layoutMode,
+    isHoveringMain,
+    settingsOpen,
+    editorOpen,
+    spotlightPages.length,
+  ]);
+
+  // Keyboard shortcuts for church AV operator convenience
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (e.key === 'Escape') {
+        setSettingsOpen(false);
+        setEditorOpen(false);
+        return;
+      }
+
+      if (inInput) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        updateSettings({isAutoScrollPaused: !settings.isAutoScrollPaused});
+        wakeControls();
+      } else if (e.key === 's' || e.key === 'S') {
+        setEditorOpen(false);
+        setSettingsOpen((v) => !v);
+      } else if (e.key === 'e' || e.key === 'E') {
+        setSettingsOpen(false);
+        setEditorOpen((v) => !v);
+      } else if (e.key === 'f' || e.key === 'F') {
+        toggleFullscreen();
+      } else if (e.key === 'ArrowUp' && settings.scrollMode === 'continuous') {
+        e.preventDefault();
+        updateSettings({scrollSpeed: Math.min(110, settings.scrollSpeed + 4)});
+        wakeControls();
+      } else if (e.key === 'ArrowDown' && settings.scrollMode === 'continuous') {
+        e.preventDefault();
+        updateSettings({scrollSpeed: Math.max(8, settings.scrollSpeed - 4)});
+        wakeControls();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [settings.isAutoScrollPaused, settings.scrollMode, settings.scrollSpeed, toggleFullscreen, updateSettings, wakeControls]);
+
+  const gridColsClass =
+    settings.gridColumns === 2
+      ? 'grid-cols-1 lg:grid-cols-2'
+      : settings.gridColumns === 4
+        ? 'grid-cols-1 md:grid-cols-2 xl:grid-cols-4'
+        : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3';
+
+  const gapClass =
+    settings.density === 'compact'
+      ? 'gap-4'
+      : settings.density === 'spacious'
+        ? 'gap-7'
+        : 'gap-5 md:gap-6';
+
+  const renderRosterBlock = (keySuffix: string) => {
+    if (settings.layoutMode === 'list') {
+      return (
+        <div key={keySuffix} className="pb-12">
+          <BroadcastListView
+            groups={activeSession.groups}
+            theme={theme}
+            accent={accent}
+            settings={settings}
+          />
+        </div>
+      );
+    }
+
+    return (
+      <div key={keySuffix} className={`grid ${gridColsClass} ${gapClass} items-start pb-8`}>
+        {gridDisplayItems.map((item, idx) => (
+          <MinistryGroupCard
+            key={`${item.group.id}-${keySuffix}`}
+            group={item.group}
+            index={idx}
+            theme={theme}
+            accent={accent}
+            settings={settings}
+            startRoleIndex={item.startRoleIndex}
+            hideGroupNumber={item.hideGroupNumber}
+          />
+        ))}
+      </div>
+    );
+  };
+
+  const tickerPaused =
+    settings.isAutoScrollPaused ||
+    (settings.pauseOnHover && isHoveringMain);
+
+  const showToolbar = !settings.autoHideControls || controlsVisible || settingsOpen || editorOpen;
+
+  return (
+    <div
+      className="relative w-full h-screen flex flex-col overflow-hidden select-none"
+      style={{
+        backgroundColor: theme.bg,
+        color: theme.textPrimary,
+      }}
+      onMouseMove={wakeControls}
+      onTouchStart={wakeControls}
+    >
+      {/* Optional sanctuary architectural background photo with measured scrim */}
+      {settings.useBackdropImage && settings.backdropImageUrl && (
+        <div className="absolute inset-0 z-0 pointer-events-none overflow-hidden">
+          <img
+            src={settings.backdropImageUrl}
+            alt="圣殿背景纹理"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover"
+            style={{opacity: settings.backdropOpacity}}
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background: `linear-gradient(180deg, rgba(${theme.scrimBase}, 0.85) 0%, rgba(${theme.scrimBase}, 0.65) 45%, rgba(${theme.scrimBase}, 0.88) 100%)`,
+            }}
+          />
+        </div>
+      )}
+
+      {/* Dignified top header */}
+      <DisplayHeader
+        profile={profile}
+        sessions={sessions}
+        activeSession={activeSession}
+        onSelectSession={selectSession}
+        theme={theme}
+        accent={accent}
+        settings={settings}
+        now={now}
+        stats={stats}
+      />
+
+      {/* Main scrolling / spotlight stage */}
+      <main
+        ref={scrollContainerRef}
+        onScroll={handleManualScroll}
+        onWheel={handleWheelOrTouch}
+        onTouchMove={handleWheelOrTouch}
+        onMouseEnter={() => setIsHoveringMain(true)}
+        onMouseLeave={() => setIsHoveringMain(false)}
+        className={`relative z-10 flex-1 overflow-y-auto px-6 md:px-10 lg:px-12 ${
+          settings.layoutMode !== 'spotlight' && settings.scrollMode === 'continuous'
+            ? 'no-scrollbar'
+            : 'roster-scroll'
+        } ${
+          settings.showScrollFade && settings.layoutMode !== 'spotlight' && canAutoScroll
+            ? 'scroll-fade-mask'
+            : ''
+        }`}
+      >
+        <div className="max-w-[1920px] mx-auto min-h-full">
+          {settings.layoutMode === 'spotlight' ? (
+            <div className="min-h-full py-8 flex flex-col justify-center gap-6">
+              <div
+                key={`spotlight-${activeSession.id}-${safeSpotlightPage}`}
+                className={`animate-spotlight-enter grid gap-6 items-stretch ${
+                  settings.spotlightPerPage === 1
+                    ? 'grid-cols-1 max-w-3xl mx-auto w-full'
+                    : settings.spotlightPerPage === 2
+                      ? 'grid-cols-1 lg:grid-cols-2'
+                      : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'
+                }`}
+              >
+                {(spotlightPages[safeSpotlightPage] || []).map((item) => {
+                  const realIndex = activeSession.groups.findIndex((g) => g.id === item.group.id);
+                  return (
+                    <MinistryGroupCard
+                      key={item.group.id}
+                      group={item.group}
+                      index={realIndex >= 0 ? realIndex : 0}
+                      theme={theme}
+                      accent={accent}
+                      settings={settings}
+                      isSpotlight
+                      startRoleIndex={item.startRoleIndex}
+                      hideGroupNumber={item.hideGroupNumber}
+                    />
+                  );
+                })}
+              </div>
+
+              {/* Clean spotlight page navigation */}
+              {spotlightPages.length > 1 && (
+                <div className="flex items-center justify-center gap-4 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSpotlightPage(
+                        (p) => (p - 1 + spotlightPages.length) % spotlightPages.length
+                      );
+                      setPagedProgress(0);
+                    }}
+                    className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: theme.surface,
+                      border: `1px solid ${theme.border}`,
+                      color: theme.textSecondary,
+                    }}
+                    aria-label="上一页"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+
+                  <div className="flex items-center gap-2">
+                    {spotlightPages.map((_, idx) => {
+                      const active = idx === safeSpotlightPage;
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            setSpotlightPage(idx);
+                            setPagedProgress(0);
+                          }}
+                          className="h-1.5 rounded-full transition-all cursor-pointer overflow-hidden"
+                          style={{
+                            width: active ? '40px' : '12px',
+                            backgroundColor: theme.border,
+                          }}
+                          aria-label={`切换到第 ${idx + 1} 页`}
+                        >
+                          {active && (
+                            <span
+                              className="block h-full rounded-full"
+                              style={{
+                                backgroundColor: accent,
+                                width:
+                                  settings.scrollMode === 'paged' && !settings.isAutoScrollPaused
+                                    ? `${Math.max(12, Math.round(pagedProgress * 100))}%`
+                                    : '100%',
+                              }}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <span
+                    className="tabular-nums text-xs"
+                    style={{color: theme.textMuted}}
+                  >
+                    {safeSpotlightPage + 1} / {spotlightPages.length}
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSpotlightPage((p) => (p + 1) % spotlightPages.length);
+                      setPagedProgress(0);
+                    }}
+                    className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: theme.surface,
+                      border: `1px solid ${theme.border}`,
+                      color: theme.textSecondary,
+                    }}
+                    aria-label="下一页"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="py-7 md:py-8">
+              <div ref={firstTrackRef}>{renderRosterBlock('primary')}</div>
+              {shouldLoopContinuous && <div aria-hidden="true">{renderRosterBlock('clone')}</div>}
+            </div>
+          )}
+        </div>
+      </main>
+
+      {/* Optional subtle progress rail when paged mode runs in grid/list */}
+      {settings.scrollMode === 'paged' &&
+        settings.layoutMode !== 'spotlight' &&
+        !settings.isAutoScrollPaused && (
+          <div className="relative z-20 h-[2px] w-full shrink-0" style={{backgroundColor: theme.border}}>
+            <div
+              className="h-full transition-all duration-100 ease-linear"
+              style={{backgroundColor: accent, width: `${Math.round(pagedProgress * 100)}%`}}
+            />
+          </div>
+        )}
+
+      {/* Optional bottom announcement ticker */}
+      {settings.showTicker && (
+        <AnnouncementTicker
+          announcements={profile.announcements}
+          theme={theme}
+          accent={accent}
+          speedSec={settings.tickerSpeed}
+          paused={tickerPaused}
+          fontScale={settings.fontScale}
+        />
+      )}
+
+      {/* Floating sleek control dock (auto-hides on idle) */}
+      {!isPureScreenMode && (
+        <div
+          className={`fixed z-40 right-6 transition-all duration-300 ${
+            settings.showTicker ? 'bottom-16' : 'bottom-6'
+          } ${showToolbar ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2 pointer-events-none'}`}
+        >
+          <div
+            className="flex items-center gap-1 p-1.5 rounded-xl shadow-2xl backdrop-blur-md"
+            style={{
+              backgroundColor: theme.isDark ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.92)',
+              border: `1px solid ${theme.border}`,
+              color: theme.textPrimary,
+            }}
+          >
+            {/* Play / Pause */}
+            {settings.scrollMode !== 'manual' && (
+              <button
+                type="button"
+                onClick={() => updateSettings({isAutoScrollPaused: !settings.isAutoScrollPaused})}
+                className="h-9 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: settings.isAutoScrollPaused ? accent : 'transparent',
+                  color: settings.isAutoScrollPaused ? theme.accentTextOnFill : theme.textPrimary,
+                }}
+                title="暂停 / 继续滚动 (Space)"
+              >
+                {settings.isAutoScrollPaused ? (
+                  <>
+                    <Play className="w-3.5 h-3.5" />
+                    <span>继续</span>
+                  </>
+                ) : (
+                  <>
+                    <Pause className="w-3.5 h-3.5" />
+                    <span>暂停</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            {/* Quick speed adjuster when continuous scrolling */}
+            {settings.scrollMode === 'continuous' && settings.layoutMode !== 'spotlight' && (
+              <div
+                className="flex items-center gap-0.5 px-1"
+                style={{
+                  borderLeft: `1px solid ${theme.border}`,
+                  borderRight: `1px solid ${theme.border}`,
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => updateSettings({scrollSpeed: Math.max(8, settings.scrollSpeed - 6)})}
+                  className="w-8 h-8 rounded-md flex items-center justify-center cursor-pointer hover:opacity-75"
+                  title="减慢滚动 (↓)"
+                  style={{color: theme.textSecondary}}
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <span
+                  className="tabular-nums text-xs font-medium min-w-[42px] text-center"
+                  style={{color: theme.textSecondary}}
+                  title="当前滚动速度"
+                >
+                  {settings.scrollSpeed}px
+                </span>
+                <button
+                  type="button"
+                  onClick={() => updateSettings({scrollSpeed: Math.min(110, settings.scrollSpeed + 6)})}
+                  className="w-8 h-8 rounded-md flex items-center justify-center cursor-pointer hover:opacity-75"
+                  title="加快滚动 (↑)"
+                  style={{color: theme.textSecondary}}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* Roster Editor button */}
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsOpen(false);
+                setEditorOpen(true);
+              }}
+              className="h-9 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+              style={{color: theme.textPrimary}}
+              title="管理服事人员 (E)"
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>名单管理</span>
+            </button>
+
+            {/* Style & Speed Settings button */}
+            <button
+              type="button"
+              onClick={() => {
+                setEditorOpen(false);
+                setSettingsOpen(true);
+              }}
+              className="h-9 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+              style={{backgroundColor: accent, color: theme.accentTextOnFill}}
+              title="自定义显示样式与速度 (S)"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>样式与速度</span>
+            </button>
+
+            {/* Fullscreen toggle */}
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer transition-colors"
+              style={{color: theme.textSecondary}}
+              title={isFullscreen ? '退出全屏 (F)' : '全屏大屏展示 (F)'}
+              aria-label={isFullscreen ? '退出全屏' : '全屏大屏展示'}
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-4 h-4" />
+              ) : (
+                <Maximize2 className="w-4 h-4" />
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Drawers */}
+      <SettingsDrawer
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        settings={settings}
+        onUpdate={updateSettings}
+        theme={theme}
+        accent={accent}
+      />
+
+      <RosterEditorDrawer
+        open={editorOpen}
+        onClose={() => setEditorOpen(false)}
+        state={state}
+        activeSession={activeSession}
+        onUpdateProfile={updateProfile}
+        onSelectSession={selectSession}
+        onUpdateSession={updateSession}
+        onAddSession={addSession}
+        onDuplicateSession={duplicateSession}
+        onDeleteSession={deleteSession}
+        onImportState={(next) => commitState(() => next)}
+        onResetDefault={() => commitState(() => ({...DEFAULT_APP_STATE, updatedAt: Date.now()}))}
+        theme={theme}
+        accent={accent}
+        roomId={roomId}
+        authUser={authUser}
+        isAdmin={isAdmin}
+        syncStatus={syncStatus}
+        syncError={syncError}
+        lastSyncedAt={lastSyncedAt}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
+        onForceSync={handleForceSync}
+      />
+    </div>
+  );
+}

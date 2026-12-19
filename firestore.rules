@@ -1,0 +1,161 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Bootstrapped church admin (email strictly paired with email_verified) + delegated admin UIDs
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'chinarenzhian@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidProfile(profile) {
+      return profile is map
+        && profile.keys().hasAll(['name', 'eventTitle', 'scripture', 'scriptureRef', 'announcements'])
+        && profile.keys().hasOnly(['name', 'eventTitle', 'scripture', 'scriptureRef', 'announcements'])
+        && profile.name is string && profile.name.size() <= 120
+        && profile.eventTitle is string && profile.eventTitle.size() <= 160
+        && profile.scripture is string && profile.scripture.size() <= 400
+        && profile.scriptureRef is string && profile.scriptureRef.size() <= 80
+        && profile.announcements is list && profile.announcements.size() <= 20
+        && (profile.announcements.size() == 0 || (profile.announcements[0] is string && profile.announcements[0].size() <= 400));
+    }
+
+    function isValidSettings(settings) {
+      return settings is map
+        && settings.keys().hasOnly([
+          'themeId', 'customAccent', 'useBackdropImage', 'backdropImageUrl', 'backdropOpacity',
+          'layoutMode', 'gridColumns', 'spotlightPerPage', 'fontStyle', 'fontScale',
+          'density', 'cardCorner', 'cardSurfaceStyle', 'showScripture', 'showClock',
+          'showSermonInfo', 'showGroupSubtitle', 'showRoleNotes', 'showRoleStatus',
+          'highlightUnfilled', 'showScrollFade', 'showTicker', 'tickerSpeed',
+          'scrollMode', 'scrollSpeed', 'pauseOnHover', 'pagedIntervalSec',
+          'isAutoScrollPaused', 'autoHideControls', 'showHeaderDivider'
+        ])
+        && settings.themeId is string && settings.themeId.size() <= 40
+        && settings.themeId in ['sanctuary-navy', 'parchment', 'gallery-white', 'quiet-forest']
+        && (settings.customAccent == null || (settings.customAccent is string && settings.customAccent.size() <= 32))
+        && settings.useBackdropImage is bool
+        && settings.backdropImageUrl is string && settings.backdropImageUrl.size() <= 512
+        && !settings.backdropImageUrl.matches('^data:.*')
+        && settings.backdropOpacity is number && settings.backdropOpacity >= 0 && settings.backdropOpacity <= 0.6
+        && settings.layoutMode is string && settings.layoutMode in ['grid', 'list', 'spotlight']
+        && settings.gridColumns is number && settings.gridColumns >= 1 && settings.gridColumns <= 4
+        && settings.spotlightPerPage is number && settings.spotlightPerPage >= 1 && settings.spotlightPerPage <= 4
+        && settings.fontStyle is string && settings.fontStyle in ['serif', 'sans']
+        && settings.fontScale is number && settings.fontScale >= 0.5 && settings.fontScale <= 2.0
+        && settings.density is string && settings.density in ['compact', 'comfortable', 'spacious']
+        && settings.cardCorner is string && settings.cardCorner in ['sharp', 'soft', 'rounded']
+        && settings.cardSurfaceStyle is string && settings.cardSurfaceStyle in ['bordered', 'elevated', 'minimal']
+        && settings.showScripture is bool
+        && settings.showClock is bool
+        && settings.showSermonInfo is bool
+        && settings.showGroupSubtitle is bool
+        && settings.showRoleNotes is bool
+        && settings.showRoleStatus is bool
+        && settings.highlightUnfilled is bool
+        && settings.showScrollFade is bool
+        && settings.showTicker is bool
+        && settings.tickerSpeed is number && settings.tickerSpeed >= 10 && settings.tickerSpeed <= 180
+        && settings.scrollMode is string && settings.scrollMode in ['continuous', 'paged', 'manual']
+        && settings.scrollSpeed is number && settings.scrollSpeed >= 4 && settings.scrollSpeed <= 200
+        && settings.pauseOnHover is bool
+        && settings.pagedIntervalSec is number && settings.pagedIntervalSec >= 2 && settings.pagedIntervalSec <= 120
+        && settings.isAutoScrollPaused is bool
+        && settings.autoHideControls is bool
+        && settings.showHeaderDivider is bool;
+    }
+
+    function isValidRoster(data) {
+      return data.keys().hasAll([
+          'profile', 'sessions', 'activeSessionId', 'settings', 'updatedAt', 'updatedByUid', 'updatedByName'
+        ])
+        && data.keys().hasOnly([
+          'profile', 'sessions', 'activeSessionId', 'settings', 'updatedAt', 'updatedByUid', 'updatedByName'
+        ])
+        && isValidProfile(data.profile)
+        && data.sessions is list && data.sessions.size() >= 1 && data.sessions.size() <= 10
+        && data.sessions[0] is map
+        && data.activeSessionId is string && isValidId(data.activeSessionId)
+        && isValidSettings(data.settings)
+        && data.updatedAt is timestamp
+        && data.updatedByUid is string && data.updatedByUid == request.auth.uid
+        && data.updatedByName is string && data.updatedByName.size() <= 120;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['displayName', 'addedAt', 'addedByUid'])
+        && data.keys().hasOnly(['displayName', 'addedAt', 'addedByUid'])
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.addedAt is timestamp
+        && data.addedByUid is string && data.addedByUid == request.auth.uid;
+    }
+
+    // Shared Sunday ministry roster boards (no PII stored; public single-doc get for lobby/sanctuary TVs)
+    match /rosters/{rosterId} {
+      allow get: if isValidId(rosterId);
+      allow list: if false;
+
+      allow create: if isAdmin()
+        && isValidId(rosterId)
+        && isValidRoster(incoming())
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidRoster(incoming())
+        && isAdmin()
+        && isValidId(rosterId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'profile', 'sessions', 'activeSessionId', 'settings', 'updatedAt', 'updatedByUid', 'updatedByName'
+        ])
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // Authorized editor records (no email/PII stored)
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if false;
+
+      allow create: if isAdmin()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming())
+        && incoming().addedAt == request.time;
+
+      allow update: if isValidAdminRecord(incoming())
+        && isAdmin()
+        && isValidId(userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'addedAt', 'addedByUid'])
+        && incoming().addedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+  }
+}

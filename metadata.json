@@ -1,0 +1,6 @@
+{
+  "name": "主日服事大屏",
+  "description": "用于主日教会各项事工岗位的大屏幕实时展示页面，支持平滑滚动、分页轮播、自定义显示样式、滚动速度及多标签页实时同步。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
