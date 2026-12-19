@@ -16,11 +16,14 @@ export function loadAppState(): AppState {
     if (!parsed || !Array.isArray(parsed.sessions) || parsed.sessions.length === 0) {
       return DEFAULT_APP_STATE;
     }
+    const rawBackdrop = parsed.settings?.backdropImageUrl || SANCTUARY_BACKDROP_URL;
+    const normalizedBackdrop = rawBackdrop.startsWith('/src/assets/')
+      ? `.${rawBackdrop}`
+      : rawBackdrop;
     const mergedSettings = {
       ...DEFAULT_SETTINGS,
       ...(parsed.settings || {}),
-      backdropImageUrl:
-        parsed.settings?.backdropImageUrl || SANCTUARY_BACKDROP_URL,
+      backdropImageUrl: normalizedBackdrop,
     };
     const activeExists = parsed.sessions.some((s) => s.id === parsed.activeSessionId);
     return {

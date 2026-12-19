@@ -1,6 +1,6 @@
 import {AppState, DisplaySettings, ThemeId, ThemePalette} from '../types/roster';
 
-export const SANCTUARY_BACKDROP_URL = '/src/assets/images/sanctuary_light_backdrop_1797703250346.jpg';
+export const SANCTUARY_BACKDROP_URL = './src/assets/images/sanctuary_light_backdrop_1797703250346.jpg';
 
 export const THEMES: Record<ThemeId, ThemePalette> = {
   'sanctuary-navy': {

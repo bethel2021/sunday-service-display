@@ -256,12 +256,22 @@ export function subscribeCloudRoster(
       }
       const ts = data.updatedAt as Timestamp | undefined;
       const updatedAtMs = ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now();
+      const rawBackdrop =
+        typeof data.settings?.backdropImageUrl === 'string'
+          ? data.settings.backdropImageUrl
+          : SANCTUARY_BACKDROP_URL;
+      const normalizedBackdrop = rawBackdrop.startsWith('/src/assets/')
+        ? `.${rawBackdrop}`
+        : rawBackdrop;
       onData({
         state: {
           profile: data.profile,
           sessions: data.sessions,
           activeSessionId: data.activeSessionId,
-          settings: data.settings,
+          settings: {
+            ...data.settings,
+            backdropImageUrl: normalizedBackdrop,
+          },
           updatedAt: updatedAtMs,
         },
         updatedByName: typeof data.updatedByName === 'string' ? data.updatedByName : '',
