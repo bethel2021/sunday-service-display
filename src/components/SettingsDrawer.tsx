@@ -607,11 +607,6 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   内容显示开关
                 </h3>
                 <ToggleRow
-                  label="显示实时时钟与日期"
-                  checked={settings.showClock}
-                  onChange={(next) => onUpdate({showClock: next})}
-                />
-                <ToggleRow
                   label="显示主日经文"
                   checked={settings.showScripture}
                   onChange={(next) => onUpdate({showScripture: next})}

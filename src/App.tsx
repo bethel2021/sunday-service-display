@@ -50,7 +50,6 @@ import {
 
 export default function App() {
   const [state, setState] = useState<AppState>(() => loadAppState());
-  const [now, setNow] = useState<Date>(() => new Date());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -401,12 +400,6 @@ export default function App() {
     };
   }, []);
 
-  // Real-time clock tick
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-
   // Fullscreen state listener
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -456,12 +449,24 @@ export default function App() {
       setCanAutoScroll(track.offsetHeight > container.clientHeight + 24);
     };
 
+    let rafId = 0;
+    const scheduleMeasure = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        measure();
+      });
+    };
+
     measure();
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(scheduleMeasure);
     if (scrollContainerRef.current) ro.observe(scrollContainerRef.current);
     if (firstTrackRef.current) ro.observe(firstTrackRef.current);
-    return () => ro.disconnect();
-  }, [activeSession, settings.layoutMode, settings.gridColumns, settings.fontScale, settings.density, settings.showRoleNotes, settings.showGroupSubtitle, settings.showTicker, settings.showScripture, settings.showClock]);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [activeSession, settings.layoutMode, settings.gridColumns, settings.fontScale, settings.density, settings.showRoleNotes, settings.showGroupSubtitle, settings.showTicker, settings.showScripture]);
 
   // Continuous seamless sub-pixel auto-scroll engine
   const shouldLoopContinuous =
@@ -728,10 +733,45 @@ export default function App() {
         ? 'gap-7'
         : 'gap-5 md:gap-6';
 
+  const renderScriptureDivider = () => {
+    if (!settings.showScripture || !profile.scripture) return null;
+    return (
+      <div className="py-7 sm:py-9 flex items-center justify-center gap-4 sm:gap-6">
+        <span
+          className="hidden sm:block h-px flex-1 max-w-[140px]"
+          style={{backgroundColor: theme.border}}
+          aria-hidden="true"
+        />
+        <p
+          className={`${
+            settings.fontStyle === 'serif' ? 'font-display-serif' : 'font-display-sans'
+          } tracking-wide whitespace-nowrap truncate text-center max-w-full`}
+          style={{
+            color: theme.textSecondary,
+            fontSize: `clamp(${(0.8 * settings.fontScale).toFixed(2)}rem, ${(1.12 * settings.fontScale).toFixed(2)}vw, ${(1.22 * settings.fontScale).toFixed(2)}rem)`,
+          }}
+        >
+          「{profile.scripture}」
+          {profile.scriptureRef && (
+            <span className="ml-2.5" style={{color: accent}}>
+              — {profile.scriptureRef}
+            </span>
+          )}
+        </p>
+        <span
+          className="hidden sm:block h-px flex-1 max-w-[140px]"
+          style={{backgroundColor: theme.border}}
+          aria-hidden="true"
+        />
+      </div>
+    );
+  };
+
   const renderRosterBlock = (keySuffix: string) => {
+    const hasScripture = settings.showScripture && Boolean(profile.scripture);
     if (settings.layoutMode === 'list') {
       return (
-        <div key={keySuffix} className="pb-12">
+        <div key={keySuffix} className={hasScripture ? 'pb-1' : 'pb-12'}>
           <BroadcastListView
             groups={activeSession.groups}
             theme={theme}
@@ -739,24 +779,28 @@ export default function App() {
             settings={settings}
             hideHeader
           />
+          {renderScriptureDivider()}
         </div>
       );
     }
 
     return (
-      <div key={keySuffix} className={`grid ${gridColsClass} ${gapClass} items-start pb-8`}>
-        {gridDisplayItems.map((item, idx) => (
-          <MinistryGroupCard
-            key={`${item.group.id}-${keySuffix}`}
-            group={item.group}
-            index={idx}
-            theme={theme}
-            accent={accent}
-            settings={settings}
-            startRoleIndex={item.startRoleIndex}
-            hideGroupNumber={item.hideGroupNumber}
-          />
-        ))}
+      <div key={keySuffix} className={hasScripture ? 'pb-1' : 'pb-8'}>
+        <div className={`grid ${gridColsClass} ${gapClass} items-start`}>
+          {gridDisplayItems.map((item, idx) => (
+            <MinistryGroupCard
+              key={`${item.group.id}-${keySuffix}`}
+              group={item.group}
+              index={idx}
+              theme={theme}
+              accent={accent}
+              settings={settings}
+              startRoleIndex={item.startRoleIndex}
+              hideGroupNumber={item.hideGroupNumber}
+            />
+          ))}
+        </div>
+        {renderScriptureDivider()}
       </div>
     );
   };
@@ -805,7 +849,6 @@ export default function App() {
         theme={theme}
         accent={accent}
         settings={settings}
-        now={now}
         tickerPaused={tickerPaused}
       />
 
@@ -952,6 +995,7 @@ export default function App() {
                   </button>
                 </div>
               )}
+              {renderScriptureDivider()}
             </div>
           ) : (
             <div className={settings.layoutMode === 'list' ? 'pt-0 pb-7' : 'py-7 md:py-8'}>
@@ -977,12 +1021,12 @@ export default function App() {
       {/* Floating sleek control dock (auto-hides on idle) */}
       {!isPureScreenMode && (
         <div
-          className={`fixed z-40 right-6 bottom-6 transition-all duration-300 ${
+          className={`fixed z-40 left-3 right-3 sm:left-auto sm:right-6 flex justify-center sm:justify-end bottom-4 sm:bottom-6 transition-all duration-300 ${
             showToolbar ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2 pointer-events-none'
           }`}
         >
           <div
-            className="flex items-center gap-1 p-1.5 rounded-xl shadow-2xl backdrop-blur-md"
+            className="flex items-center gap-0.5 sm:gap-1 p-1 sm:p-1.5 rounded-xl shadow-2xl backdrop-blur-md max-w-full overflow-x-auto no-scrollbar"
             style={{
               backgroundColor: theme.isDark ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.92)',
               border: `1px solid ${theme.border}`,
@@ -994,7 +1038,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => updateSettings({isAutoScrollPaused: !settings.isAutoScrollPaused})}
-                className="h-9 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                className="h-8 sm:h-9 px-2 sm:px-3 rounded-lg text-xs font-medium flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                 style={{
                   backgroundColor: settings.isAutoScrollPaused ? accent : 'transparent',
                   color: settings.isAutoScrollPaused ? theme.accentTextOnFill : theme.textPrimary,
@@ -1003,12 +1047,12 @@ export default function App() {
               >
                 {settings.isAutoScrollPaused ? (
                   <>
-                    <Play className="w-3.5 h-3.5" />
+                    <Play className="w-3.5 h-3.5 shrink-0" />
                     <span>继续</span>
                   </>
                 ) : (
                   <>
-                    <Pause className="w-3.5 h-3.5" />
+                    <Pause className="w-3.5 h-3.5 shrink-0" />
                     <span>暂停</span>
                   </>
                 )}
@@ -1018,7 +1062,7 @@ export default function App() {
             {/* Quick speed adjuster when continuous scrolling */}
             {settings.scrollMode === 'continuous' && settings.layoutMode !== 'spotlight' && (
               <div
-                className="flex items-center gap-0.5 px-1"
+                className="flex items-center gap-0.5 px-0.5 sm:px-1 shrink-0"
                 style={{
                   borderLeft: `1px solid ${theme.border}`,
                   borderRight: `1px solid ${theme.border}`,
@@ -1027,14 +1071,15 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => updateSettings({scrollSpeed: Math.max(8, settings.scrollSpeed - 6)})}
-                  className="w-8 h-8 rounded-md flex items-center justify-center cursor-pointer hover:opacity-75"
+                  className="w-7 h-8 sm:w-8 rounded-md flex items-center justify-center cursor-pointer hover:opacity-75 shrink-0"
                   title="减慢滚动 (↓)"
+                  aria-label="减慢滚动"
                   style={{color: theme.textSecondary}}
                 >
                   <Minus className="w-3.5 h-3.5" />
                 </button>
                 <span
-                  className="tabular-nums text-xs font-medium min-w-[42px] text-center"
+                  className="tabular-nums text-[11px] sm:text-xs font-medium min-w-[34px] sm:min-w-[42px] text-center whitespace-nowrap"
                   style={{color: theme.textSecondary}}
                   title="当前滚动速度"
                 >
@@ -1043,8 +1088,9 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => updateSettings({scrollSpeed: Math.min(110, settings.scrollSpeed + 6)})}
-                  className="w-8 h-8 rounded-md flex items-center justify-center cursor-pointer hover:opacity-75"
+                  className="w-7 h-8 sm:w-8 rounded-md flex items-center justify-center cursor-pointer hover:opacity-75 shrink-0"
                   title="加快滚动 (↑)"
+                  aria-label="加快滚动"
                   style={{color: theme.textSecondary}}
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -1059,12 +1105,14 @@ export default function App() {
                 setSettingsOpen(false);
                 setEditorOpen(true);
               }}
-              className="h-9 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+              className="h-8 sm:h-9 px-2 sm:px-3 rounded-lg text-xs font-medium flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               style={{color: theme.textPrimary}}
               title="管理服事人员 (E)"
             >
-              <Users className="w-3.5 h-3.5" />
-              <span>名单管理</span>
+              <Users className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                名单<span className="hidden sm:inline">管理</span>
+              </span>
             </button>
 
             {/* Style & Speed Settings button */}
@@ -1074,19 +1122,21 @@ export default function App() {
                 setEditorOpen(false);
                 setSettingsOpen(true);
               }}
-              className="h-9 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+              className="h-8 sm:h-9 px-2 sm:px-3 rounded-lg text-xs font-medium flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               style={{backgroundColor: accent, color: theme.accentTextOnFill}}
               title="自定义显示样式与速度 (S)"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>样式与速度</span>
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                样式<span className="hidden sm:inline">与速度</span>
+              </span>
             </button>
 
             {/* Fullscreen toggle */}
             <button
               type="button"
               onClick={toggleFullscreen}
-              className="w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer transition-colors"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center cursor-pointer transition-colors shrink-0"
               style={{color: theme.textSecondary}}
               title={isFullscreen ? '退出全屏 (F)' : '全屏大屏展示 (F)'}
               aria-label={isFullscreen ? '退出全屏' : '全屏大屏展示'}

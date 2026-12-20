@@ -1,6 +1,87 @@
-import React from 'react';
+import React, {useLayoutEffect, useRef} from 'react';
 import {ChurchProfile, DisplaySettings, ServiceSession, ThemePalette} from '../types/roster';
 import {AnnouncementTicker} from './AnnouncementTicker';
+
+interface AutoFitLineProps {
+  children: React.ReactNode;
+  watchKey: string;
+  scale: number;
+  className?: string;
+  style?: React.CSSProperties;
+}
+
+/** Measures the available width and shrinks font-size just enough so full text stays on one line */
+const AutoFitLine: React.FC<AutoFitLineProps> = ({
+  children,
+  watchKey,
+  scale,
+  className = '',
+  style,
+}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLSpanElement>(null);
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    const textEl = textRef.current;
+    if (!container || !textEl) return;
+
+    let rafId = 0;
+    let lastWidth = -1;
+
+    const fit = (force = false) => {
+      const available = container.clientWidth;
+      if (available <= 0) return;
+      if (!force && Math.abs(available - lastWidth) < 1) return;
+      lastWidth = available;
+
+      const targetPx = Math.min(Math.max(available * 0.024 * scale, 16 * scale), 25 * scale);
+      textEl.style.fontSize = `${targetPx}px`;
+      const needed = textEl.scrollWidth;
+      if (needed > available) {
+        const fitted = Math.max(9.5, (targetPx * available * 0.985) / needed);
+        textEl.style.fontSize = `${fitted.toFixed(1)}px`;
+      }
+    };
+
+    const scheduleFit = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        fit(false);
+      });
+    };
+
+    fit(true);
+    const ro = new ResizeObserver(scheduleFit);
+    ro.observe(container);
+    let disposed = false;
+    if (document.fonts?.ready) {
+      document.fonts.ready
+        .then(() => {
+          if (!disposed) fit(true);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      disposed = true;
+      if (rafId) cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [watchKey, scale]);
+
+  return (
+    <div ref={containerRef} className="w-full min-w-0 flex justify-center overflow-hidden">
+      <span
+        ref={textRef}
+        className={`inline-block whitespace-nowrap leading-snug ${className}`}
+        style={style}
+      >
+        {children}
+      </span>
+    </div>
+  );
+};
 
 interface DisplayHeaderProps {
   profile: ChurchProfile;
@@ -10,15 +91,7 @@ interface DisplayHeaderProps {
   theme: ThemePalette;
   accent: string;
   settings: DisplaySettings;
-  now: Date;
   tickerPaused: boolean;
-}
-
-function formatClock(date: Date): string {
-  const hours = String(date.getHours()).padStart(2, '0');
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  const seconds = String(date.getSeconds()).padStart(2, '0');
-  return `${hours}:${minutes}:${seconds}`;
 }
 
 export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
@@ -29,10 +102,8 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
   theme,
   accent,
   settings,
-  now,
   tickerPaused,
 }) => {
-  const time = formatClock(now);
   const titleFontClass = settings.fontStyle === 'serif' ? 'font-display-serif' : 'font-display-sans';
   const scale = settings.fontScale;
 
@@ -51,67 +122,45 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
       }}
     >
       <div className="max-w-[1920px] mx-auto flex flex-col gap-3">
-        {/* Main row: Identity + Session + Live Clock */}
-        <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
-          <div className="flex items-start min-w-0">
-            <div className="min-w-0">
-              <div
-                className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs md:text-sm tracking-wider"
-                style={{color: theme.textMuted}}
-              >
-                <span className="font-medium" style={{color: accent}}>
-                  {profile.name}
-                </span>
-                {sessions.length === 1 && activeSession.name && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span>{activeSession.name}</span>
-                  </>
-                )}
+        {/* Centered identity & main title responsive across phone and desktop */}
+        <div className="flex flex-col items-center text-center min-w-0">
+          <div
+            className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-xs md:text-sm tracking-wider"
+            style={{color: theme.textMuted}}
+          >
+            <span className="font-medium" style={{color: accent}}>
+              {profile.name}
+            </span>
+            {sessions.length === 1 && activeSession.name && (
+              <>
                 <span aria-hidden="true">·</span>
-                <span>{activeSession.dateLabel}</span>
+                <span>{activeSession.name}</span>
+              </>
+            )}
+            <span aria-hidden="true">·</span>
+            <span>{activeSession.dateLabel}</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{activeSession.timeRange}</span>
+            {activeSession.location && (
+              <>
                 <span aria-hidden="true">·</span>
-                <span className="tabular-nums">{activeSession.timeRange}</span>
-                {activeSession.location && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span>{activeSession.location}</span>
-                  </>
-                )}
-              </div>
-
-              <h1
-                className={`${titleFontClass} font-semibold tracking-wide leading-tight mt-2 sm:mt-2.5 mb-0.5`}
-                style={{
-                  color: theme.textPrimary,
-                  fontSize: `clamp(1.5rem, ${2.2 * scale}vw, ${2.85 * scale}rem)`,
-                  textWrap: 'balance',
-                }}
-              >
-                {profile.eventTitle}
-              </h1>
-            </div>
-          </div>
-
-          {/* Right side: Live clock & concise roster overview */}
-          <div className="flex items-end gap-8 shrink-0">
-            {settings.showClock && (
-              <div className="text-right">
-                <div
-                  className="tabular-nums font-medium tracking-wider leading-none"
-                  style={{
-                    color: theme.textPrimary,
-                    fontSize: `clamp(1.6rem, ${2.2 * scale}vw, ${2.75 * scale}rem)`,
-                  }}
-                >
-                  {time}
-                </div>
-              </div>
+                <span>{activeSession.location}</span>
+              </>
             )}
           </div>
+
+          <h1
+            className={`${titleFontClass} font-semibold tracking-wide leading-tight mt-2 sm:mt-2.5 mb-0.5 text-center whitespace-nowrap max-w-full`}
+            style={{
+              color: theme.textPrimary,
+              fontSize: `clamp(${(1.25 * Math.min(scale, 1.35)).toFixed(2)}rem, ${(2.4 * scale).toFixed(2)}vw, ${(2.85 * scale).toFixed(2)}rem)`,
+            }}
+          >
+            {profile.eventTitle}
+          </h1>
         </div>
 
-        {/* Announcement ticker: placed below 主日崇拜服事人员安排 and above 证道 */}
+        {/* Announcement ticker: placed below main title and above sermon */}
         {settings.showTicker && (
           <AnnouncementTicker
             announcements={profile.announcements}
@@ -123,14 +172,15 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
           />
         )}
 
-        {/* Second row: Session tabs (if multiple), sermon metadata, and scripture */}
-        <div
-          className={`flex flex-wrap items-center justify-between gap-x-8 gap-y-2 ${
-            settings.showTicker ? 'pt-0' : 'pt-2.5'
-          }`}
-          style={{borderTop: settings.showTicker ? 'none' : `1px solid ${theme.border}`}}
-        >
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+        {/* Second row: Session tabs (if multiple) and sermon metadata */}
+        {(sessions.length > 1 ||
+          (settings.showSermonInfo && (activeSession.sermonTitle || activeSession.speaker))) && (
+          <div
+            className={`flex flex-wrap items-center justify-center gap-x-6 gap-y-2 ${
+              settings.showTicker ? 'pt-0' : 'pt-2.5'
+            }`}
+            style={{borderTop: settings.showTicker ? 'none' : `1px solid ${theme.border}`}}
+          >
             {/* Functional session switcher buttons */}
             {sessions.length > 1 && (
               <nav className="flex items-center gap-1" aria-label="场次切换">
@@ -155,44 +205,30 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
               </nav>
             )}
 
-            {/* Sermon info as unboxed metadata */}
+            {/* Sermon info: auto-scaled so full text stays bold and completely visible on one line */}
             {settings.showSermonInfo && (activeSession.sermonTitle || activeSession.speaker) && (
-              <div
-                className="flex items-center gap-2 text-sm whitespace-nowrap"
-                style={{color: theme.textSecondary}}
+              <AutoFitLine
+                watchKey={`${activeSession.sermonTitle || ''}|${activeSession.speaker || ''}|${settings.fontStyle}`}
+                scale={scale}
+                className="font-normal tracking-wide"
+                style={{color: theme.textPrimary}}
               >
                 {activeSession.sermonTitle && (
-                  <span>
-                    <span style={{color: theme.textMuted}}>证道：</span>
-                    {activeSession.sermonTitle}
-                  </span>
-                )}
-                {activeSession.speaker && (
                   <>
-                    <span style={{color: theme.textMuted}} aria-hidden="true">
-                      ·
-                    </span>
-                    <span>{activeSession.speaker}</span>
+                    <span style={{color: accent}}>证道：</span>
+                    <span>{activeSession.sermonTitle}</span>
                   </>
                 )}
-              </div>
+                {activeSession.sermonTitle && activeSession.speaker && (
+                  <span className="mx-2" style={{color: theme.textMuted}} aria-hidden="true">
+                    ·
+                  </span>
+                )}
+                {activeSession.speaker && <span>{activeSession.speaker}</span>}
+              </AutoFitLine>
             )}
           </div>
-
-          {settings.showScripture && profile.scripture && (
-            <p
-              className={`${titleFontClass} text-xs md:text-sm lg:text-base tracking-wide whitespace-nowrap truncate max-w-full lg:max-w-[52%]`}
-              style={{color: theme.textSecondary}}
-            >
-              「{profile.scripture}」
-              {profile.scriptureRef && (
-                <span className="ml-2 text-xs md:text-sm" style={{color: theme.textMuted}}>
-                  — {profile.scriptureRef}
-                </span>
-              )}
-            </p>
-          )}
-        </div>
+        )}
       </div>
     </header>
   );
