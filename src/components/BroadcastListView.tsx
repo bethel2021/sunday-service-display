@@ -285,7 +285,7 @@ export const BroadcastListView: React.FC<BroadcastListViewProps> = ({
                         {role.title}
                       </td>
                       <td
-                        className={`${rowPadY} pl-1.5 sm:pl-2 font-medium whitespace-nowrap truncate align-middle`}
+                        className={`${rowPadY} pl-1.5 sm:pl-2 font-medium whitespace-pre truncate align-middle`}
                         style={{
                           color: staffText ? theme.textPrimary : theme.textMuted,
                           fontSize: staffFontSize,

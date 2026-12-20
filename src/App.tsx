@@ -55,12 +55,34 @@ import {
   formatShortMonthDay,
   formatShortSessionName,
   getSundaysOfMonth,
+  isAllowedGenerationMonth,
   parseLocalDateISO,
   resolveAutoSession,
   sortSessionsChronologically,
 } from './utils/schedule';
 
 const MAX_SCHEDULED_SESSIONS = 12;
+const UNSYNCED_FLAG_KEY = 'sunday_ministry_unsynced_v1';
+
+function loadUnsyncedFlag(): boolean {
+  try {
+    return localStorage.getItem(UNSYNCED_FLAG_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveUnsyncedFlag(value: boolean): void {
+  try {
+    if (value) {
+      localStorage.setItem(UNSYNCED_FLAG_KEY, '1');
+    } else {
+      localStorage.removeItem(UNSYNCED_FLAG_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export default function App() {
   const [state, setState] = useState<AppState>(() => loadAppState());
@@ -86,6 +108,7 @@ export default function App() {
   const [syncStatus, setSyncStatus] = useState<'connecting' | 'synced' | 'saving' | 'offline' | 'error'>('connecting');
   const [syncError, setSyncError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [hasUnsyncedChanges, setHasUnsyncedChanges] = useState<boolean>(() => loadUnsyncedFlag());
 
   const channelRef = useRef<BroadcastChannel | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -94,29 +117,38 @@ export default function App() {
   const idleTimerRef = useRef<number | null>(null);
   const isUserInteractingRef = useRef(false);
   const interactionTimeoutRef = useRef<number | null>(null);
-  const cloudSaveTimerRef = useRef<number | null>(null);
   const latestStateRef = useRef<AppState>(state);
+  const latestCloudStateRef = useRef<AppState | null>(null);
   const authUserRef = useRef<User | null>(null);
   const isAdminRef = useRef<boolean>(false);
+  const hasUnsyncedRef = useRef<boolean>(hasUnsyncedChanges);
 
   latestStateRef.current = state;
   authUserRef.current = authUser;
   isAdminRef.current = isAdmin;
+  hasUnsyncedRef.current = hasUnsyncedChanges;
 
   const [nowDateKey, setNowDateKey] = useState<string>(() => formatLocalDateISO(new Date()));
+  const [editorSessionId, setEditorSessionId] = useState<string>(state.activeSessionId);
 
   const {settings, profile, sessions, activeSessionId} = state;
   const theme = THEMES[settings.themeId] || THEMES['sanctuary-navy'];
   const accent = settings.customAccent || theme.defaultAccent;
 
-  // Lightweight date rollover watcher (checks once per minute, re-renders only when day changes)
+  // Lightweight date rollover watcher (checks once per minute and on tab wake, re-renders only when day changes)
   useEffect(() => {
     const checkDate = () => {
       const nextKey = formatLocalDateISO(new Date());
       setNowDateKey((prev) => (prev === nextKey ? prev : nextKey));
     };
     const timer = window.setInterval(checkDate, 60000);
-    return () => window.clearInterval(timer);
+    window.addEventListener('focus', checkDate);
+    document.addEventListener('visibilitychange', checkDate);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', checkDate);
+      document.removeEventListener('visibilitychange', checkDate);
+    };
   }, []);
 
   const autoResolution = useMemo(() => {
@@ -125,8 +157,11 @@ export default function App() {
   }, [sessions, nowDateKey]);
 
   const editorSession = useMemo(
-    () => sessions.find((s) => s.id === activeSessionId) || sessions[0],
-    [sessions, activeSessionId]
+    () =>
+      sessions.find((s) => s.id === editorSessionId) ||
+      sessions.find((s) => s.id === activeSessionId) ||
+      sessions[0],
+    [sessions, editorSessionId, activeSessionId]
   );
 
   // Public display automatically shows the resolved Sunday roster when enabled and editor is closed
@@ -134,8 +169,11 @@ export default function App() {
     if (settings.autoSwitchByDate !== false && !editorOpen && autoResolution.session) {
       return autoResolution.session;
     }
-    return editorSession;
-  }, [settings.autoSwitchByDate, editorOpen, autoResolution.session, editorSession]);
+    if (editorOpen) {
+      return editorSession;
+    }
+    return sessions.find((s) => s.id === activeSessionId) || sessions[0];
+  }, [settings.autoSwitchByDate, editorOpen, autoResolution.session, editorSession, sessions, activeSessionId]);
 
   const autoSwitchSummary = useMemo(() => {
     if (settings.autoSwitchByDate === false) {
@@ -165,47 +203,18 @@ export default function App() {
       : `当前暂显最近一场「${currentName}」。`;
   }, [settings.autoSwitchByDate, autoResolution]);
 
-  // Schedule a debounced Firestore cloud write (admin only; never called from onSnapshot)
-  const scheduleCloudPush = useCallback(
-    (nextState: AppState) => {
-      const user = authUserRef.current;
-      if (!user || !isAdminRef.current) return;
-      if (cloudSaveTimerRef.current) {
-        window.clearTimeout(cloudSaveTimerRef.current);
-      }
-      setSyncStatus('saving');
-      setSyncError(null);
-      cloudSaveTimerRef.current = window.setTimeout(async () => {
-        try {
-          await saveCloudRoster(roomId, nextState, user);
-          setSyncStatus('synced');
-          setLastSyncedAt(Date.now());
-          setSyncError(null);
-        } catch (err) {
-          setSyncStatus('error');
-          const msg = err instanceof Error ? err.message : String(err);
-          setSyncError(
-            msg.includes('Quota exceeded')
-              ? '今日云端写入配额已达上限，将于明日重置'
-              : '云端同步失败，请检查权限或网络'
-          );
-        }
-      }, 900);
-    },
-    [roomId]
-  );
-
+  // Manual-only cloud push (triggered strictly when admin clicks「立即同步」)
   const handleForceSync = useCallback(async () => {
     const user = authUserRef.current;
     if (!user || !isAdminRef.current) return;
-    if (cloudSaveTimerRef.current) {
-      window.clearTimeout(cloudSaveTimerRef.current);
-      cloudSaveTimerRef.current = null;
-    }
     setSyncStatus('saving');
     setSyncError(null);
     try {
       await saveCloudRoster(roomId, latestStateRef.current, user);
+      latestCloudStateRef.current = latestStateRef.current;
+      hasUnsyncedRef.current = false;
+      setHasUnsyncedChanges(false);
+      saveUnsyncedFlag(false);
       setSyncStatus('synced');
       setLastSyncedAt(Date.now());
     } catch (err) {
@@ -220,6 +229,36 @@ export default function App() {
     }
   }, [roomId]);
 
+  const handleDiscardUnsynced = useCallback(() => {
+    const cloud = latestCloudStateRef.current;
+    hasUnsyncedRef.current = false;
+    setHasUnsyncedChanges(false);
+    saveUnsyncedFlag(false);
+    setSyncError(null);
+    if (cloud) {
+      setState((prev) => {
+        const keepLocalBackdrop = prev.settings.backdropImageUrl?.startsWith('data:');
+        const restored: AppState = {
+          ...cloud,
+          settings: {
+            ...cloud.settings,
+            backdropImageUrl: keepLocalBackdrop
+              ? prev.settings.backdropImageUrl
+              : cloud.settings.backdropImageUrl,
+          },
+        };
+        saveAppState(restored);
+        try {
+          channelRef.current?.postMessage(restored);
+        } catch {
+          // Ignore broadcast errors
+        }
+        return restored;
+      });
+    }
+    setSyncStatus('synced');
+  }, []);
+
   const handleSignIn = useCallback(async () => {
     const user = await signInWithGoogle();
     setAuthUser(user);
@@ -233,7 +272,7 @@ export default function App() {
     setIsAdmin(false);
   }, []);
 
-  // Apply state updates, save to localStorage, broadcast across tabs, and push to cloud (if admin)
+  // Apply state updates locally (localStorage + same-browser tabs); never auto-writes to Firestore
   const commitState = useCallback(
     (updater: (prev: AppState) => AppState, skipCloud = false) => {
       setState((prev) => {
@@ -247,13 +286,15 @@ export default function App() {
         } catch {
           // Ignore broadcast errors
         }
-        if (!skipCloud) {
-          scheduleCloudPush(next);
-        }
         return next;
       });
+      if (!skipCloud && authUserRef.current && isAdminRef.current) {
+        hasUnsyncedRef.current = true;
+        setHasUnsyncedChanges(true);
+        saveUnsyncedFlag(true);
+      }
     },
-    [scheduleCloudPush]
+    []
   );
 
   const updateSettings = useCallback(
@@ -277,9 +318,25 @@ export default function App() {
     [commitState]
   );
 
+  // Local-only session selection inside the editor drawer (zero Firestore writes)
+  const selectEditorSession = useCallback((id: string) => {
+    setEditorSessionId(id);
+    setSpotlightPage(0);
+    setPagedProgress(0);
+    scrollPosRef.current = 0;
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, []);
+
   const selectSession = useCallback(
     (id: string) => {
-      commitState((prev) => ({...prev, activeSessionId: id}), !authUserRef.current || !isAdminRef.current);
+      const skipCloud =
+        !authUserRef.current ||
+        !isAdminRef.current ||
+        latestStateRef.current.settings.autoSwitchByDate !== false;
+      setEditorSessionId(id);
+      commitState((prev) => ({...prev, activeSessionId: id}), skipCloud);
       setSpotlightPage(0);
       setPagedProgress(0);
       scrollPosRef.current = 0;
@@ -340,10 +397,10 @@ export default function App() {
           },
         ],
       };
+      setEditorSessionId(id);
       commitState((prev) => ({
         ...prev,
         sessions: [...prev.sessions, newSession],
-        activeSessionId: id,
       }));
     },
     [commitState]
@@ -359,10 +416,10 @@ export default function App() {
         id: createId('session'),
         name: `${source.name} (副本)`,
       };
+      setEditorSessionId(copy.id);
       commitState((prev) => ({
         ...prev,
         sessions: [...prev.sessions, copy],
-        activeSessionId: copy.id,
       }));
     },
     [commitState, sessions]
@@ -371,18 +428,24 @@ export default function App() {
   const deleteSession = useCallback(
     (sessionId: string) => {
       if (!authUserRef.current || !isAdminRef.current) return;
+      const curr = latestStateRef.current;
+      if (curr.sessions.length <= 1) return;
+      const remaining = curr.sessions.filter((s) => s.id !== sessionId);
+      if (editorSessionId === sessionId) {
+        setEditorSessionId(remaining[0].id);
+      }
       commitState((prev) => {
         if (prev.sessions.length <= 1) return prev;
-        const remaining = prev.sessions.filter((s) => s.id !== sessionId);
+        const nextRemaining = prev.sessions.filter((s) => s.id !== sessionId);
         return {
           ...prev,
-          sessions: remaining,
+          sessions: nextRemaining,
           activeSessionId:
-            prev.activeSessionId === sessionId ? remaining[0].id : prev.activeSessionId,
+            prev.activeSessionId === sessionId ? nextRemaining[0].id : prev.activeSessionId,
         };
       });
     },
-    [commitState]
+    [commitState, editorSessionId]
   );
 
   const toggleAutoSwitch = useCallback(
@@ -400,16 +463,20 @@ export default function App() {
     (
       monthISO: string,
       keepStaffNames: boolean
-    ): {created: number; skipped: number; capped: boolean} => {
+    ): {created: number; skipped: number; capped: boolean; notAllowed?: boolean} => {
       if (!authUserRef.current || !isAdminRef.current) {
         return {created: 0, skipped: 0, capped: false};
       }
       const match = /^(\d{4})-(\d{2})$/.exec(monthISO.trim());
-      if (!match) return {created: 0, skipped: 0, capped: false};
+      if (!match) return {created: 0, skipped: 0, capped: false, notAllowed: true};
+      const today = parseLocalDateISO(nowDateKey) || new Date();
+      if (!isAllowedGenerationMonth(monthISO, today)) {
+        return {created: 0, skipped: 0, capped: false, notAllowed: true};
+      }
       const year = Number(match[1]);
       const monthIdx = Number(match[2]) - 1;
       if (!Number.isInteger(year) || monthIdx < 0 || monthIdx > 11) {
-        return {created: 0, skipped: 0, capped: false};
+        return {created: 0, skipped: 0, capped: false, notAllowed: true};
       }
 
       const prev = latestStateRef.current;
@@ -449,15 +516,15 @@ export default function App() {
         })),
       }));
 
+      setEditorSessionId(generated[0].id);
       commitState((curr) => ({
         ...curr,
         sessions: sortSessionsChronologically([...curr.sessions, ...generated]),
-        activeSessionId: generated[0].id,
       }));
 
       return {created: generated.length, skipped, capped};
     },
-    [commitState]
+    [commitState, nowDateKey]
   );
 
   // Startup Firebase connection check & Auth subscription
@@ -470,9 +537,6 @@ export default function App() {
     });
     return () => {
       unsubAuth();
-      if (cloudSaveTimerRef.current) {
-        window.clearTimeout(cloudSaveTimerRef.current);
-      }
     };
   }, []);
 
@@ -486,6 +550,16 @@ export default function App() {
           setSyncStatus('synced');
           return;
         }
+        latestCloudStateRef.current = payload.state;
+        setLastSyncedAt(payload.updatedAtMs);
+        setSyncStatus('synced');
+        setSyncError(null);
+
+        // Preserve unsaved local admin drafts until explicitly synced or discarded
+        if (hasUnsyncedRef.current && authUserRef.current && isAdminRef.current) {
+          return;
+        }
+
         setState((prev) => {
           // Preserve locally uploaded base64 backdrop if present on this terminal
           const keepLocalBackdrop = prev.settings.backdropImageUrl?.startsWith('data:');
@@ -506,9 +580,6 @@ export default function App() {
           }
           return merged;
         });
-        setLastSyncedAt(payload.updatedAtMs);
-        setSyncStatus('synced');
-        setSyncError(null);
       },
       (err) => {
         const msg = err instanceof Error ? err.message : String(err);
@@ -839,7 +910,7 @@ export default function App() {
         return;
       }
 
-      if (inInput) return;
+      if (inInput || editorOpen || settingsOpen) return;
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -866,7 +937,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [settings.isAutoScrollPaused, settings.scrollMode, settings.scrollSpeed, toggleFullscreen, updateSettings, wakeControls]);
+  }, [editorOpen, settingsOpen, settings.isAutoScrollPaused, settings.scrollMode, settings.scrollSpeed, toggleFullscreen, updateSettings, wakeControls]);
 
   const gridColsClass =
     activeSession.groups.length === 2
@@ -1290,8 +1361,18 @@ export default function App() {
               title="管理服事人员 (E)"
             >
               <Users className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                名单<span className="hidden sm:inline">管理</span>
+              <span className="flex items-center gap-1">
+                <span>
+                  名单<span className="hidden sm:inline">管理</span>
+                </span>
+                {authUser && isAdmin && hasUnsyncedChanges && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{backgroundColor: accent}}
+                    title="有未同步更改，请点击立即同步"
+                    aria-label="有未同步更改"
+                  />
+                )}
               </span>
             </button>
 
@@ -1348,8 +1429,9 @@ export default function App() {
         activeSession={editorSession}
         autoSwitchSessionId={autoResolution.session?.id || null}
         autoSwitchSummary={autoSwitchSummary}
+        nowDateKey={nowDateKey}
         onUpdateProfile={updateProfile}
-        onSelectSession={selectSession}
+        onSelectSession={selectEditorSession}
         onUpdateSession={updateSession}
         onAddSession={addSession}
         onDuplicateSession={duplicateSession}
@@ -1373,9 +1455,11 @@ export default function App() {
         syncStatus={syncStatus}
         syncError={syncError}
         lastSyncedAt={lastSyncedAt}
+        hasUnsyncedChanges={hasUnsyncedChanges}
         onSignIn={handleSignIn}
         onSignOut={handleSignOut}
         onForceSync={handleForceSync}
+        onDiscardUnsynced={handleDiscardUnsynced}
       />
     </div>
   );

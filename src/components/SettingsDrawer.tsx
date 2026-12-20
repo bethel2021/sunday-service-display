@@ -109,17 +109,21 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
+    <div
+      className="fixed inset-0 z-50 flex justify-end overflow-hidden overscroll-none"
+      onWheel={(e) => e.stopPropagation()}
+      onTouchMove={(e) => e.stopPropagation()}
+    >
       {/* Soft backdrop */}
       <div
-        className="absolute inset-0 bg-black/45 backdrop-blur-[2px]"
+        className="absolute inset-0 bg-black/45 backdrop-blur-[2px] touch-none"
         onClick={onClose}
         aria-hidden="true"
       />
 
       {/* Drawer panel */}
       <aside
-        className="relative z-10 w-full max-w-[440px] h-full flex flex-col shadow-2xl"
+        className="relative z-10 w-full max-w-[440px] h-full flex flex-col shadow-2xl overflow-hidden overscroll-none select-none"
         style={{
           backgroundColor: panelBg,
           color: theme.textPrimary,
@@ -135,7 +139,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
           <div>
             <h2 className="text-base font-semibold tracking-wide">显示样式与滚动设置</h2>
             <p className="text-xs mt-0.5" style={{color: theme.textMuted}}>
-              所有改动实时同步至大屏展示与投影窗口
+              本机立即生效，管理员点击「立即同步」后推送至云端大屏
             </p>
           </div>
           <button
@@ -180,7 +184,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto roster-scroll px-6 py-5 space-y-6">
+        <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y roster-scroll px-5 sm:px-6 py-5 space-y-6">
           {activeTab === 'style' && (
             <>
               {/* Theme presets */}

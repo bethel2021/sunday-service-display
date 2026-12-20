@@ -42,9 +42,11 @@ import {
   AUTO_SWITCH_LEAD_DAYS,
   formatChineseDateLabel,
   formatCompactChipLabel,
-  formatShortSessionName,
+  getAllowedGenerationMonths,
   getDefaultTargetMonthISO,
   getSessionScheduleStatus,
+  groupSessionsByMonth,
+  parseLocalDateISO,
 } from '../utils/schedule';
 
 interface RosterEditorDrawerProps {
@@ -54,6 +56,7 @@ interface RosterEditorDrawerProps {
   activeSession: ServiceSession;
   autoSwitchSessionId: string | null;
   autoSwitchSummary: string;
+  nowDateKey: string;
   onUpdateProfile: (profile: Partial<ChurchProfile>) => void;
   onSelectSession: (id: string) => void;
   onUpdateSession: (sessionId: string, updater: (s: ServiceSession) => ServiceSession) => void;
@@ -64,7 +67,7 @@ interface RosterEditorDrawerProps {
   onGenerateMonthSessions: (
     monthISO: string,
     keepStaffNames: boolean
-  ) => {created: number; skipped: number; capped: boolean};
+  ) => {created: number; skipped: number; capped: boolean; notAllowed?: boolean};
   onImportState: (nextState: AppState) => void;
   onResetDefault: () => void;
   theme: ThemePalette;
@@ -76,9 +79,11 @@ interface RosterEditorDrawerProps {
   syncStatus: 'connecting' | 'synced' | 'saving' | 'offline' | 'error';
   syncError: string | null;
   lastSyncedAt: number | null;
+  hasUnsyncedChanges: boolean;
   onSignIn: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onForceSync: () => Promise<void>;
+  onDiscardUnsynced: () => void;
 }
 
 type EditorTab = 'roster' | 'header' | 'data';
@@ -90,6 +95,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
   activeSession,
   autoSwitchSessionId,
   autoSwitchSummary,
+  nowDateKey,
   onUpdateProfile,
   onSelectSession,
   onUpdateSession,
@@ -109,9 +115,11 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
   syncStatus,
   syncError,
   lastSyncedAt,
+  hasUnsyncedChanges,
   onSignIn,
   onSignOut,
   onForceSync,
+  onDiscardUnsynced,
 }) => {
   const [activeTab, setActiveTab] = useState<EditorTab>('roster');
   const [searchTerm, setSearchTerm] = useState('');
@@ -131,11 +139,21 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
   const [adminUidInput, setAdminUidInput] = useState('');
   const [adminNameInput, setAdminNameInput] = useState('');
   const [showMonthPlanner, setShowMonthPlanner] = useState(false);
-  const [targetMonth, setTargetMonth] = useState(() => getDefaultTargetMonthISO(state.sessions));
+  const [targetMonth, setTargetMonth] = useState(() =>
+    getDefaultTargetMonthISO(state.sessions, parseLocalDateISO(nowDateKey) || new Date())
+  );
   const [keepStaffOnGenerate, setKeepStaffOnGenerate] = useState(true);
   const importRef = useRef<HTMLInputElement>(null);
 
   if (!open) return null;
+
+  const todayDate = parseLocalDateISO(nowDateKey) || new Date();
+  const allowedMonths = getAllowedGenerationMonths(todayDate);
+  const safeTargetMonth = allowedMonths.some((m) => m.monthISO === targetMonth)
+    ? targetMonth
+    : allowedMonths[0].monthISO;
+  const existingServiceDates = new Set(state.sessions.map((s) => s.serviceDate).filter(Boolean));
+  const sessionMonthGroups = groupSessionsByMonth(state.sessions);
 
   const panelBg = theme.isDark ? '#121A2A' : '#FFFFFF';
   const subtleBg = theme.isDark ? 'rgba(255,255,255,0.045)' : 'rgba(15,23,42,0.04)';
@@ -318,7 +336,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
     try {
       await onSignIn();
       setAuthError(null);
-      showToast('登录成功，已连接云端实时同步');
+      showToast('登录成功，编辑完成后请点击「立即同步」上传云端');
     } catch (err) {
       setAuthError(formatAuthErrorMessage(err));
     } finally {
@@ -362,15 +380,19 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
   const lowerQuery = searchTerm.trim().toLowerCase();
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
+    <div
+      className="fixed inset-0 z-50 flex justify-end overflow-hidden overscroll-none"
+      onWheel={(e) => e.stopPropagation()}
+      onTouchMove={(e) => e.stopPropagation()}
+    >
       <div
-        className="absolute inset-0 bg-black/45 backdrop-blur-[2px]"
+        className="absolute inset-0 bg-black/45 backdrop-blur-[2px] touch-none"
         onClick={onClose}
         aria-hidden="true"
       />
 
       <aside
-        className="relative z-10 w-full max-w-[560px] h-full flex flex-col shadow-2xl"
+        className="relative z-10 w-full max-w-[560px] h-full flex flex-col shadow-2xl overflow-hidden overscroll-none select-none"
         style={{
           backgroundColor: panelBg,
           color: theme.textPrimary,
@@ -387,8 +409,8 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
             <h2 className="text-base font-semibold tracking-wide">服事人员与内容管理</h2>
             <p className="text-xs mt-0.5 truncate" style={{color: theme.textMuted}}>
               {authUser && isAdmin
-                ? `${isOwnerAdmin ? '唯一主管理员' : '授权协同同工'}${authUser.email ? `（${authUser.email}）` : ''} · 修改将自动同步至所有大屏`
-                : '登录管理员账号后，修改可跨设备实时推送到大屏'}
+                ? `${isOwnerAdmin ? '唯一主管理员' : '授权协同同工'}${authUser.email ? `（${authUser.email}）` : ''} · 改完点击「立即同步」推送至大屏`
+                : '登录管理员账号后编辑草稿，手动点击「立即同步」推送至大屏'}
             </p>
           </div>
           <button
@@ -404,7 +426,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
 
         {/* Cloud sync auth bar */}
         <div
-          className="shrink-0 px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+          className="shrink-0 px-5 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
           style={{
             backgroundColor: subtleBg,
             borderBottom: `1px solid ${theme.border}`,
@@ -416,17 +438,33 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
             ) : (
               <Cloud
                 className="w-3.5 h-3.5 shrink-0"
-                style={{color: authUser && isAdmin ? theme.statusConfirmed : accent}}
+                style={{
+                  color:
+                    authUser && isAdmin
+                      ? hasUnsyncedChanges
+                        ? accent
+                        : theme.statusConfirmed
+                      : accent,
+                }}
               />
             )}
-            <span className="truncate" style={{color: theme.textSecondary}}>
+            <span
+              className="truncate font-normal"
+              style={{
+                color:
+                  authUser && isAdmin && hasUnsyncedChanges ? accent : theme.textSecondary,
+                fontWeight: authUser && isAdmin && hasUnsyncedChanges ? 500 : 400,
+              }}
+            >
               {syncStatus === 'saving'
                 ? '正在同步至云端…'
                 : syncStatus === 'error'
                   ? syncError || '云端同步异常'
                   : authUser
                     ? isAdmin
-                      ? `云端已同步${lastSyncedAt ? ` · ${formatSyncTime(lastSyncedAt)}` : ''}`
+                      ? hasUnsyncedChanges
+                        ? '有未同步更改 · 请点击「立即同步」'
+                        : `云端已同步${lastSyncedAt ? ` · ${formatSyncTime(lastSyncedAt)}` : ''}`
                       : '当前账号仅本地预览（无云端写入权限）'
                     : syncStatus === 'synced'
                       ? `正在实时接收云端大屏${lastSyncedAt ? ` · ${formatSyncTime(lastSyncedAt)}` : ''}`
@@ -435,21 +473,46 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {authUser && isAdmin && hasUnsyncedChanges && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDiscardUnsynced();
+                  showToast('已放弃未同步更改，恢复云端版本');
+                }}
+                className="px-2 py-1 rounded text-xs cursor-pointer"
+                style={{color: theme.textMuted}}
+                title="放弃本地草稿并恢复云端版本"
+              >
+                放弃
+              </button>
+            )}
             {authUser && isAdmin && (
               <button
                 type="button"
+                disabled={syncStatus === 'saving'}
                 onClick={async () => {
                   try {
                     await onForceSync();
-                    showToast('已推送最新名单到云端');
+                    showToast('已同步最新名单与设置到云端');
                   } catch {
                     showToast('同步失败，请稍后重试');
                   }
                 }}
-                className="px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1 cursor-pointer"
-                style={{backgroundColor: panelBg, color: theme.textPrimary, border: `1px solid ${theme.border}`}}
+                className="px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1 cursor-pointer disabled:opacity-60 transition-colors"
+                style={
+                  hasUnsyncedChanges
+                    ? {backgroundColor: accent, color: theme.accentTextOnFill}
+                    : {
+                        backgroundColor: panelBg,
+                        color: theme.textPrimary,
+                        border: `1px solid ${theme.border}`,
+                      }
+                }
               >
-                <RefreshCw className="w-3 h-3" />
+                <RefreshCw
+                  className={`w-3 h-3 ${syncStatus === 'saving' ? 'animate-spin' : ''}`}
+                />
                 <span>立即同步</span>
               </button>
             )}
@@ -572,7 +635,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto roster-scroll px-6 py-5 space-y-5">
+        <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y roster-scroll px-5 sm:px-6 py-5 space-y-5">
           {!canEdit ? (
             <div className="min-h-[340px] flex flex-col items-center justify-center text-center px-4 py-10 space-y-4">
               <div
@@ -587,7 +650,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                   <div className="space-y-1.5 max-w-sm">
                     <h3 className="text-base font-semibold">需登录管理账号后才能修改</h3>
                     <p className="text-xs leading-relaxed" style={{color: theme.textSecondary}}>
-                      「事工与名单」「堂次与公告」「云端与投屏」仅对授权管理员开放编辑。登录后修改将自动实时同步至所有终端大屏。
+                      「事工与名单」「堂次与公告」「云端与投屏」仅对授权管理员开放编辑。登录后可先编辑本地草稿，点击「立即同步」后再推送至所有终端大屏。
                     </p>
                   </div>
                   <button
@@ -713,20 +776,64 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                     className="pt-2.5 space-y-2.5"
                     style={{borderTop: `1px solid ${theme.border}`}}
                   >
+                    <div className="space-y-2">
+                      <p className="text-[11px]" style={{color: theme.textMuted}}>
+                        仅限生成当前月与下个月的主日事工安排：
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {allowedMonths.map((opt) => {
+                          const selected = opt.monthISO === safeTargetMonth;
+                          const createdCount = opt.sundays.filter((iso) =>
+                            existingServiceDates.has(iso)
+                          ).length;
+                          return (
+                            <button
+                              key={opt.monthISO}
+                              type="button"
+                              onClick={() => setTargetMonth(opt.monthISO)}
+                              className="px-2.5 py-2 rounded-md text-left cursor-pointer transition-colors"
+                              style={{
+                                backgroundColor: selected ? accent : inputBg,
+                                color: selected ? theme.accentTextOnFill : theme.textPrimary,
+                                border: `1px solid ${selected ? accent : theme.border}`,
+                              }}
+                            >
+                              <div className="flex items-center justify-between gap-1 text-xs font-medium">
+                                <span className="tabular-nums">{opt.label}</span>
+                                <span
+                                  className="text-[10px]"
+                                  style={{
+                                    opacity: selected ? 0.9 : 0.7,
+                                  }}
+                                >
+                                  {opt.tag}
+                                </span>
+                              </div>
+                              <div
+                                className="text-[10px] mt-0.5 tabular-nums"
+                                style={{
+                                  opacity: selected ? 0.9 : 0.65,
+                                }}
+                              >
+                                已建 {createdCount}/{opt.sundays.length} 个主日
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="month"
-                        value={targetMonth}
-                        onChange={(e) => setTargetMonth(e.target.value)}
-                        className="px-2.5 py-1.5 text-xs rounded-md outline-none tabular-nums"
-                        style={inputStyle}
-                        aria-label="选择排班月份"
-                      />
                       <button
                         type="button"
                         onClick={() => {
-                          if (!targetMonth) return;
-                          const result = onGenerateMonthSessions(targetMonth, keepStaffOnGenerate);
+                          const result = onGenerateMonthSessions(
+                            safeTargetMonth,
+                            keepStaffOnGenerate
+                          );
+                          if (result.notAllowed) {
+                            showToast('仅限生成当前月与下个月的事工安排');
+                            return;
+                          }
                           if (result.created > 0) {
                             showToast(
                               result.capped
@@ -745,7 +852,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                       >
                         一键生成主日排班
                       </button>
-                      <span className="text-[11px]" style={{color: theme.textMuted}}>
+                      <span className="text-[11px] tabular-nums" style={{color: theme.textMuted}}>
                         当前共 {state.sessions.length}/12 个场次
                       </span>
                     </div>
@@ -765,42 +872,55 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                 )}
               </div>
 
-              {/* Active session selector & quick date/sermon bar */}
+              {/* Active session selector grouped by natural calendar month */}
               <div className="space-y-3">
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-                  {state.sessions.map((s) => {
-                    const active = s.id === activeSession.id;
-                    const isAutoCurrent =
-                      state.settings.autoSwitchByDate !== false && s.id === autoSwitchSessionId;
-                    const status = getSessionScheduleStatus(s, autoSwitchSessionId);
-                    return (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => {
-                          onSelectSession(s.id);
-                          setExpandedGroupId(s.groups[0]?.id || '');
-                        }}
-                        className="px-2.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 transition-colors"
-                        style={{
-                          backgroundColor: active ? accent : subtleBg,
-                          color: active ? theme.accentTextOnFill : theme.textSecondary,
-                        }}
-                        title={`${s.name}（${status.label}）`}
+                <div className="space-y-2">
+                  {sessionMonthGroups.map((mg) => (
+                    <div key={mg.monthKey} className="flex items-start gap-2">
+                      <span
+                        className="text-[11px] font-medium tabular-nums shrink-0 w-[68px] pt-1.5"
+                        style={{color: theme.textMuted}}
                       >
-                        {isAutoCurrent && (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full shrink-0"
-                            style={{
-                              backgroundColor: active ? theme.accentTextOnFill : accent,
-                            }}
-                            aria-hidden="true"
-                          />
-                        )}
-                        <span className="tabular-nums">{formatCompactChipLabel(s)}</span>
-                      </button>
-                    );
-                  })}
+                        {mg.label}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
+                        {mg.sessions.map((s) => {
+                          const active = s.id === activeSession.id;
+                          const isAutoCurrent =
+                            state.settings.autoSwitchByDate !== false &&
+                            s.id === autoSwitchSessionId;
+                          const status = getSessionScheduleStatus(s, autoSwitchSessionId, todayDate);
+                          return (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => {
+                                onSelectSession(s.id);
+                                setExpandedGroupId(s.groups[0]?.id || '');
+                              }}
+                              className="px-2.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 transition-colors"
+                              style={{
+                                backgroundColor: active ? accent : subtleBg,
+                                color: active ? theme.accentTextOnFill : theme.textSecondary,
+                              }}
+                              title={`${s.name}（${status.label}）`}
+                            >
+                              {isAutoCurrent && (
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{
+                                    backgroundColor: active ? theme.accentTextOnFill : accent,
+                                  }}
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span className="tabular-nums">{formatCompactChipLabel(s)}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
                 </div>
 
                 {/* Quick schedule date & sermon fields for currently selected Sunday */}
@@ -814,7 +934,11 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                     </span>
                     <div className="flex items-center gap-2">
                       {(() => {
-                        const st = getSessionScheduleStatus(activeSession, autoSwitchSessionId);
+                        const st = getSessionScheduleStatus(
+                          activeSession,
+                          autoSwitchSessionId,
+                          todayDate
+                        );
                         return (
                           <span
                             className="text-[11px]"
@@ -848,32 +972,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                       )}
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <input
-                      type="date"
-                      value={activeSession.serviceDate || ''}
-                      onChange={(e) => {
-                        const nextDate = e.target.value;
-                        onUpdateSession(activeSession.id, (s) => {
-                          const label = nextDate ? formatChineseDateLabel(nextDate) : s.dateLabel;
-                          const shortName = nextDate ? formatShortSessionName(nextDate) : s.name;
-                          const isAutoNamed =
-                            !s.serviceDate ||
-                            /^\d{1,2}月\d{1,2}日(主日|周[一二三四五六])$/.test(s.name) ||
-                            s.name === '主日崇拜';
-                          return {
-                            ...s,
-                            serviceDate: nextDate || undefined,
-                            dateLabel: label,
-                            name: isAutoNamed && nextDate ? shortName : s.name,
-                          };
-                        });
-                      }}
-                      className="px-2.5 py-1.5 text-xs rounded-md outline-none tabular-nums"
-                      style={inputStyle}
-                      aria-label="聚会日期"
-                      title="设置聚会日期（用于主日前 3 天自动切换）"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
                     <input
                       type="text"
                       value={activeSession.speaker || ''}
@@ -884,7 +983,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                         }))
                       }
                       placeholder="讲员姓名"
-                      className="px-2.5 py-1.5 text-xs rounded-md outline-none"
+                      className="w-full min-w-0 px-2.5 py-1.5 text-xs rounded-md outline-none"
                       style={inputStyle}
                       aria-label="讲员"
                     />
@@ -898,7 +997,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                         }))
                       }
                       placeholder="证道题目"
-                      className="px-2.5 py-1.5 text-xs rounded-md outline-none"
+                      className="w-full min-w-0 px-2.5 py-1.5 text-xs rounded-md outline-none"
                       style={inputStyle}
                       aria-label="证道题目"
                     />
@@ -1081,12 +1180,16 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                                   />
                                   <input
                                     type="text"
-                                    value={[
-                                      role.leader.trim(),
-                                      ...role.members.map((m) => m.trim()).filter(Boolean),
-                                    ]
-                                      .filter(Boolean)
-                                      .join('、')}
+                                    value={
+                                      role.members.length > 0
+                                        ? [
+                                            role.leader,
+                                            ...role.members.filter(Boolean),
+                                          ]
+                                            .filter(Boolean)
+                                            .join('、')
+                                        : role.leader
+                                    }
                                     onChange={(e) =>
                                       handleUpdateRole(group.id, role.id, {
                                         leader: e.target.value,

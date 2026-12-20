@@ -167,7 +167,7 @@ export const MinistryGroupCard: React.FC<MinistryGroupCardProps> = ({
               </div>
 
               <div
-                className="text-right font-medium whitespace-nowrap truncate min-w-0"
+                className="text-right font-medium whitespace-pre truncate min-w-0"
                 style={{
                   color: staffText ? theme.textPrimary : theme.textMuted,
                   fontSize: staffFontSize,

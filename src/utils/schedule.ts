@@ -98,19 +98,54 @@ export function getSundaysOfMonth(year: number, monthIndex0: number): string[] {
   return sundays;
 }
 
+export interface AllowedMonthOption {
+  monthISO: string;
+  label: string;
+  tag: '本月' | '下月';
+  sundays: string[];
+}
+
+export function getAllowedGenerationMonths(now = new Date()): AllowedMonthOption[] {
+  const year = now.getFullYear();
+  const month0 = now.getMonth();
+  const nextYear = month0 === 11 ? year + 1 : year;
+  const nextMonth0 = (month0 + 1) % 12;
+
+  const current = new Date(year, month0, 1);
+  const next = new Date(nextYear, nextMonth0, 1);
+
+  return [
+    {
+      monthISO: formatLocalMonthISO(current),
+      label: `${year}年${month0 + 1}月`,
+      tag: '本月',
+      sundays: getSundaysOfMonth(year, month0),
+    },
+    {
+      monthISO: formatLocalMonthISO(next),
+      label: `${nextYear}年${nextMonth0 + 1}月`,
+      tag: '下月',
+      sundays: getSundaysOfMonth(nextYear, nextMonth0),
+    },
+  ];
+}
+
+export function isAllowedGenerationMonth(monthISO: string, now = new Date()): boolean {
+  const cleaned = monthISO.trim();
+  return getAllowedGenerationMonths(now).some((m) => m.monthISO === cleaned);
+}
+
 export function getDefaultTargetMonthISO(sessions: ServiceSession[], now = new Date()): string {
-  const currentMonth = formatLocalMonthISO(now);
-  const currentMonthSundays = getSundaysOfMonth(now.getFullYear(), now.getMonth());
+  const allowed = getAllowedGenerationMonths(now);
   const existingDates = new Set(sessions.map((s) => s.serviceDate).filter(Boolean));
-  const missingInCurrent = currentMonthSundays.filter((iso) => {
+  const missingInCurrent = allowed[0].sundays.filter((iso) => {
     const d = parseLocalDateISO(iso);
     return d && daysBetweenLocal(now, d) >= 0 && !existingDates.has(iso);
   });
   if (missingInCurrent.length > 0) {
-    return currentMonth;
+    return allowed[0].monthISO;
   }
-  const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-  return formatLocalMonthISO(nextMonth);
+  return allowed[1].monthISO;
 }
 
 export function sortSessionsChronologically(sessions: ServiceSession[]): ServiceSession[] {
@@ -121,6 +156,38 @@ export function sortSessionsChronologically(sessions: ServiceSession[]): Service
     if (da) return -1;
     if (db) return 1;
     return 0;
+  });
+}
+
+export interface SessionMonthGroup {
+  monthKey: string;
+  label: string;
+  sessions: ServiceSession[];
+}
+
+export function groupSessionsByMonth(sessions: ServiceSession[]): SessionMonthGroup[] {
+  const sorted = sortSessionsChronologically(sessions);
+  const map = new Map<string, SessionMonthGroup>();
+
+  for (const session of sorted) {
+    const d = parseLocalDateISO(session.serviceDate);
+    const monthKey = d
+      ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+      : 'unscheduled';
+    const label = d ? `${d.getFullYear()}年${d.getMonth() + 1}月` : '未设日期';
+
+    const existing = map.get(monthKey);
+    if (existing) {
+      existing.sessions.push(session);
+    } else {
+      map.set(monthKey, {monthKey, label, sessions: [session]});
+    }
+  }
+
+  return Array.from(map.values()).sort((a, b) => {
+    if (a.monthKey === 'unscheduled') return 1;
+    if (b.monthKey === 'unscheduled') return -1;
+    return a.monthKey.localeCompare(b.monthKey);
   });
 }
 
