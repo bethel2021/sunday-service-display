@@ -205,26 +205,22 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
               </nav>
             )}
 
-            {/* Sermon info: auto-scaled so full text stays bold and completely visible on one line */}
+            {/* Sermon info: speaker placed before sermon title, auto-scaled on one line */}
             {settings.showSermonInfo && (activeSession.sermonTitle || activeSession.speaker) && (
               <AutoFitLine
-                watchKey={`${activeSession.sermonTitle || ''}|${activeSession.speaker || ''}|${settings.fontStyle}`}
+                watchKey={`${activeSession.speaker || ''}|${activeSession.sermonTitle || ''}|${settings.fontStyle}`}
                 scale={scale}
                 className="font-normal tracking-wide"
                 style={{color: theme.textPrimary}}
               >
-                {activeSession.sermonTitle && (
-                  <>
-                    <span style={{color: accent}}>证道：</span>
-                    <span>{activeSession.sermonTitle}</span>
-                  </>
-                )}
-                {activeSession.sermonTitle && activeSession.speaker && (
-                  <span className="mx-2" style={{color: theme.textMuted}} aria-hidden="true">
+                <span style={{color: accent}}>证道：</span>
+                {activeSession.speaker && <span>{activeSession.speaker}</span>}
+                {activeSession.speaker && activeSession.sermonTitle && (
+                  <span className="mx-1" style={{color: theme.textMuted}} aria-hidden="true">
                     ·
                   </span>
                 )}
-                {activeSession.speaker && <span>{activeSession.speaker}</span>}
+                {activeSession.sermonTitle && <span>{activeSession.sermonTitle}</span>}
               </AutoFitLine>
             )}
           </div>
