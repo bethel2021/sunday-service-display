@@ -11,7 +11,7 @@
         },
         "sessions": {
           "type": "array",
-          "description": "Bounded list of service sessions (max 10), each containing ministry groups and ordered serving roles."
+          "description": "Bounded list of service sessions (max 12), each with optional YYYY-MM-DD serviceDate, ministry groups, and ordered serving roles."
         },
         "activeSessionId": {
           "type": "string",

@@ -128,6 +128,7 @@ export const DEFAULT_SETTINGS: DisplaySettings = {
   isAutoScrollPaused: false,
   autoHideControls: true,
   showHeaderDivider: true,
+  autoSwitchByDate: true,
 };
 
 export const DEFAULT_APP_STATE: AppState = {

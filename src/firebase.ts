@@ -247,12 +247,16 @@ export function sanitizeStateForCloud(state: AppState, user: User) {
     .filter(Boolean)
     .slice(0, 20);
 
-  const safeSessions = state.sessions.slice(0, 10).map((session) => ({
+  const safeSessions = state.sessions.slice(0, 12).map((session) => ({
     id: VALID_ID_REGEX.test(session.id) ? session.id : 'session-main',
     name: clampString(session.name, 80),
     timeRange: clampString(session.timeRange, 80),
     location: clampString(session.location, 80),
     dateLabel: clampString(session.dateLabel, 80),
+    serviceDate:
+      typeof session.serviceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(session.serviceDate)
+        ? session.serviceDate
+        : '',
     sermonTitle: clampString(session.sermonTitle || '', 120),
     speaker: clampString(session.speaker || '', 80),
     groups: session.groups.slice(0, 20).map((group) => ({
@@ -318,6 +322,7 @@ export function sanitizeStateForCloud(state: AppState, user: User) {
       isAutoScrollPaused: Boolean(state.settings.isAutoScrollPaused),
       autoHideControls: Boolean(state.settings.autoHideControls),
       showHeaderDivider: Boolean(state.settings.showHeaderDivider),
+      autoSwitchByDate: state.settings.autoSwitchByDate !== false,
     },
     updatedAt: serverTimestamp(),
     updatedByUid: user.uid,
@@ -369,6 +374,10 @@ export function subscribeCloudRoster(
           settings: {
             ...data.settings,
             backdropImageUrl: normalizedBackdrop,
+            autoSwitchByDate:
+              typeof data.settings?.autoSwitchByDate === 'boolean'
+                ? data.settings.autoSwitchByDate
+                : true,
           },
           updatedAt: updatedAtMs,
         },

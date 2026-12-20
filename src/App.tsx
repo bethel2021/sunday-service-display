@@ -16,6 +16,7 @@ import {
   Plus,
   SlidersHorizontal,
   Users,
+  VolumeX,
 } from 'lucide-react';
 import {BroadcastListHeader, BroadcastListView} from './components/BroadcastListView';
 import {DisplayHeader} from './components/DisplayHeader';
@@ -47,6 +48,19 @@ import {
   STORAGE_KEY,
   SYNC_CHANNEL_NAME,
 } from './utils/storage';
+import {
+  AUTO_SWITCH_LEAD_DAYS,
+  formatChineseDateLabel,
+  formatLocalDateISO,
+  formatShortMonthDay,
+  formatShortSessionName,
+  getSundaysOfMonth,
+  parseLocalDateISO,
+  resolveAutoSession,
+  sortSessionsChronologically,
+} from './utils/schedule';
+
+const MAX_SCHEDULED_SESSIONS = 12;
 
 export default function App() {
   const [state, setState] = useState<AppState>(() => loadAppState());
@@ -89,14 +103,67 @@ export default function App() {
   authUserRef.current = authUser;
   isAdminRef.current = isAdmin;
 
+  const [nowDateKey, setNowDateKey] = useState<string>(() => formatLocalDateISO(new Date()));
+
   const {settings, profile, sessions, activeSessionId} = state;
   const theme = THEMES[settings.themeId] || THEMES['sanctuary-navy'];
   const accent = settings.customAccent || theme.defaultAccent;
 
-  const activeSession = useMemo(
+  // Lightweight date rollover watcher (checks once per minute, re-renders only when day changes)
+  useEffect(() => {
+    const checkDate = () => {
+      const nextKey = formatLocalDateISO(new Date());
+      setNowDateKey((prev) => (prev === nextKey ? prev : nextKey));
+    };
+    const timer = window.setInterval(checkDate, 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const autoResolution = useMemo(() => {
+    const today = parseLocalDateISO(nowDateKey) || new Date();
+    return resolveAutoSession(sessions, today, AUTO_SWITCH_LEAD_DAYS);
+  }, [sessions, nowDateKey]);
+
+  const editorSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) || sessions[0],
     [sessions, activeSessionId]
   );
+
+  // Public display automatically shows the resolved Sunday roster when enabled and editor is closed
+  const activeSession = useMemo(() => {
+    if (settings.autoSwitchByDate !== false && !editorOpen && autoResolution.session) {
+      return autoResolution.session;
+    }
+    return editorSession;
+  }, [settings.autoSwitchByDate, editorOpen, autoResolution.session, editorSession]);
+
+  const autoSwitchSummary = useMemo(() => {
+    if (settings.autoSwitchByDate === false) {
+      return '已关闭自动切换，大屏固定展示当前选中的场次。';
+    }
+    if (autoResolution.reason === 'none' || !autoResolution.session) {
+      return `尚未设置聚会日期。点击「生成整月主日」或下方填写日期后，将在主日前 ${AUTO_SWITCH_LEAD_DAYS} 天自动切换。`;
+    }
+    const currentName = autoResolution.session.name;
+    const nextHint = autoResolution.nextUpcoming
+      ? `下次将于 ${formatShortMonthDay(autoResolution.nextUpcoming.switchDateISO)} 自动切换为「${autoResolution.nextUpcoming.session.name}」。`
+      : '后续暂无更多排班，可点击「生成整月主日」提前录入。';
+
+    if (autoResolution.reason === 'upcoming-window') {
+      const d = autoResolution.daysUntil ?? 0;
+      const winText = d === 0 ? '今日主日' : `距聚会 ${d} 天，已进入切换窗口`;
+      return `当前自动展示「${currentName}」（${winText}）。${nextHint}`;
+    }
+    if (autoResolution.reason === 'recent-past') {
+      return `当前保留上一场「${currentName}」。${nextHint}`;
+    }
+    const switchLabel = autoResolution.switchDateISO
+      ? formatShortMonthDay(autoResolution.switchDateISO)
+      : '';
+    return switchLabel
+      ? `当前暂显最近一场「${currentName}」，将于 ${switchLabel} 进入主日前 ${AUTO_SWITCH_LEAD_DAYS} 天切换窗口。`
+      : `当前暂显最近一场「${currentName}」。`;
+  }, [settings.autoSwitchByDate, autoResolution]);
 
   // Schedule a debounced Firestore cloud write (admin only; never called from onSnapshot)
   const scheduleCloudPush = useCallback(
@@ -226,10 +293,19 @@ export default function App() {
   const updateSession = useCallback(
     (sessionId: string, updater: (s: ServiceSession) => ServiceSession) => {
       if (!authUserRef.current || !isAdminRef.current) return;
-      commitState((prev) => ({
-        ...prev,
-        sessions: prev.sessions.map((s) => (s.id === sessionId ? updater(s) : s)),
-      }));
+      commitState((prev) => {
+        let dateChanged = false;
+        const nextSessions = prev.sessions.map((s) => {
+          if (s.id !== sessionId) return s;
+          const updated = updater(s);
+          if (updated.serviceDate !== s.serviceDate) dateChanged = true;
+          return updated;
+        });
+        return {
+          ...prev,
+          sessions: dateChanged ? sortSessionsChronologically(nextSessions) : nextSessions,
+        };
+      });
     },
     [commitState]
   );
@@ -305,6 +381,81 @@ export default function App() {
             prev.activeSessionId === sessionId ? remaining[0].id : prev.activeSessionId,
         };
       });
+    },
+    [commitState]
+  );
+
+  const toggleAutoSwitch = useCallback(
+    (enabled: boolean) => {
+      if (!authUserRef.current || !isAdminRef.current) return;
+      commitState((prev) => ({
+        ...prev,
+        settings: {...prev.settings, autoSwitchByDate: enabled},
+      }));
+    },
+    [commitState]
+  );
+
+  const generateMonthSessions = useCallback(
+    (
+      monthISO: string,
+      keepStaffNames: boolean
+    ): {created: number; skipped: number; capped: boolean} => {
+      if (!authUserRef.current || !isAdminRef.current) {
+        return {created: 0, skipped: 0, capped: false};
+      }
+      const match = /^(\d{4})-(\d{2})$/.exec(monthISO.trim());
+      if (!match) return {created: 0, skipped: 0, capped: false};
+      const year = Number(match[1]);
+      const monthIdx = Number(match[2]) - 1;
+      if (!Number.isInteger(year) || monthIdx < 0 || monthIdx > 11) {
+        return {created: 0, skipped: 0, capped: false};
+      }
+
+      const prev = latestStateRef.current;
+      const source = prev.sessions.find((s) => s.id === prev.activeSessionId) || prev.sessions[0];
+      if (!source) return {created: 0, skipped: 0, capped: false};
+
+      const sundays = getSundaysOfMonth(year, monthIdx);
+      const existingDates = new Set(prev.sessions.map((s) => s.serviceDate).filter(Boolean));
+      const newDates = sundays.filter((iso) => !existingDates.has(iso));
+      const skipped = sundays.length - newDates.length;
+      const slots = Math.max(0, MAX_SCHEDULED_SESSIONS - prev.sessions.length);
+      const toCreate = newDates.slice(0, slots);
+      const capped = newDates.length > slots;
+
+      if (toCreate.length === 0) {
+        return {created: 0, skipped, capped};
+      }
+
+      const generated: ServiceSession[] = toCreate.map((dateISO) => ({
+        id: createId('session'),
+        name: formatShortSessionName(dateISO),
+        timeRange: source.timeRange,
+        location: source.location,
+        dateLabel: formatChineseDateLabel(dateISO),
+        serviceDate: dateISO,
+        sermonTitle: '',
+        speaker: '',
+        groups: source.groups.map((g) => ({
+          ...g,
+          id: createId('g'),
+          roles: g.roles.map((r) => ({
+            ...r,
+            id: createId('r'),
+            leader: keepStaffNames ? r.leader : '',
+            members: keepStaffNames ? [...r.members] : [],
+          })),
+        })),
+      }));
+
+      commitState((curr) => ({
+        ...curr,
+        sessions: sortSessionsChronologically([...curr.sessions, ...generated]),
+        activeSessionId: generated[0].id,
+      }));
+
+      return {created: generated.length, skipped, capped};
     },
     [commitState]
   );
@@ -1018,10 +1169,39 @@ export default function App() {
           </div>
         )}
 
+      {/* Fixed bottom etiquette reminder bar */}
+      <footer
+        className="relative z-20 shrink-0 w-full px-3 sm:px-6 md:px-8 lg:px-12 pt-2.5 sm:pt-3 pb-[max(0.625rem,env(safe-area-inset-bottom))]"
+        style={{
+          borderTop: `1px solid ${theme.border}`,
+          backgroundColor: settings.useBackdropImage
+            ? `rgba(${theme.scrimBase}, 0.82)`
+            : theme.surface,
+          backdropFilter: settings.useBackdropImage ? 'blur(8px)' : 'none',
+        }}
+      >
+        <div className="max-w-[1920px] mx-auto flex items-center justify-center gap-2 text-center">
+          <VolumeX
+            className="w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0"
+            style={{color: accent}}
+            aria-hidden="true"
+          />
+          <p
+            className="font-normal tracking-wide leading-snug"
+            style={{
+              color: theme.textPrimary,
+              fontSize: `clamp(${(0.78 * Math.min(settings.fontScale, 1.25)).toFixed(2)}rem, ${(1.08 * settings.fontScale).toFixed(2)}vw, ${(1.18 * settings.fontScale).toFixed(2)}rem)`,
+            }}
+          >
+            聚会期间请将手机模式调为静音或震动，谢谢！
+          </p>
+        </div>
+      </footer>
+
       {/* Floating sleek control dock (auto-hides on idle) */}
       {!isPureScreenMode && (
         <div
-          className={`fixed z-40 left-3 right-3 sm:left-auto sm:right-6 flex justify-center sm:justify-end bottom-4 sm:bottom-6 transition-all duration-300 ${
+          className={`fixed z-40 left-3 right-3 sm:left-auto sm:right-6 flex justify-center sm:justify-end bottom-14 sm:bottom-16 transition-all duration-300 ${
             showToolbar ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2 pointer-events-none'
           }`}
         >
@@ -1165,13 +1345,17 @@ export default function App() {
         open={editorOpen}
         onClose={() => setEditorOpen(false)}
         state={state}
-        activeSession={activeSession}
+        activeSession={editorSession}
+        autoSwitchSessionId={autoResolution.session?.id || null}
+        autoSwitchSummary={autoSwitchSummary}
         onUpdateProfile={updateProfile}
         onSelectSession={selectSession}
         onUpdateSession={updateSession}
         onAddSession={addSession}
         onDuplicateSession={duplicateSession}
         onDeleteSession={deleteSession}
+        onToggleAutoSwitch={toggleAutoSwitch}
+        onGenerateMonthSessions={generateMonthSessions}
         onImportState={(next) => {
           if (!authUserRef.current || !isAdminRef.current) return;
           commitState(() => next);

@@ -67,7 +67,7 @@ service cloud.firestore {
           'showSermonInfo', 'showGroupSubtitle', 'showRoleNotes', 'showRoleStatus',
           'highlightUnfilled', 'showScrollFade', 'showTicker', 'tickerSpeed',
           'scrollMode', 'scrollSpeed', 'pauseOnHover', 'pagedIntervalSec',
-          'isAutoScrollPaused', 'autoHideControls', 'showHeaderDivider'
+          'isAutoScrollPaused', 'autoHideControls', 'showHeaderDivider', 'autoSwitchByDate'
         ])
         && settings.themeId is string && settings.themeId.size() <= 40
         && settings.themeId in ['sanctuary-navy', 'parchment', 'gallery-white', 'quiet-forest']
@@ -101,7 +101,8 @@ service cloud.firestore {
         && settings.pagedIntervalSec is number && settings.pagedIntervalSec >= 2 && settings.pagedIntervalSec <= 120
         && settings.isAutoScrollPaused is bool
         && settings.autoHideControls is bool
-        && settings.showHeaderDivider is bool;
+        && settings.showHeaderDivider is bool
+        && (!('autoSwitchByDate' in settings) || settings.autoSwitchByDate is bool);
     }
 
     function isValidRoster(data) {
@@ -112,7 +113,7 @@ service cloud.firestore {
           'profile', 'sessions', 'activeSessionId', 'settings', 'updatedAt', 'updatedByUid', 'updatedByName'
         ])
         && isValidProfile(data.profile)
-        && data.sessions is list && data.sessions.size() >= 1 && data.sessions.size() <= 10
+        && data.sessions is list && data.sessions.size() >= 1 && data.sessions.size() <= 12
         && data.sessions[0] is map
         && data.activeSessionId is string && isValidId(data.activeSessionId)
         && isValidSettings(data.settings)

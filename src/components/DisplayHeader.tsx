@@ -172,59 +172,68 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
           />
         )}
 
-        {/* Second row: Session tabs (if multiple) and sermon metadata */}
-        {(sessions.length > 1 ||
-          (settings.showSermonInfo && (activeSession.sermonTitle || activeSession.speaker))) && (
-          <div
-            className={`flex flex-wrap items-center justify-center gap-x-6 gap-y-2 ${
-              settings.showTicker ? 'pt-0' : 'pt-2.5'
-            }`}
-            style={{borderTop: settings.showTicker ? 'none' : `1px solid ${theme.border}`}}
-          >
-            {/* Functional session switcher buttons */}
-            {sessions.length > 1 && (
-              <nav className="flex items-center gap-1" aria-label="场次切换">
-                {sessions.map((session) => {
-                  const isActive = session.id === activeSession.id;
-                  return (
-                    <button
-                      key={session.id}
-                      type="button"
-                      onClick={() => onSelectSession(session.id)}
-                      className="px-3 py-1.5 text-sm whitespace-nowrap shrink-0 rounded-md transition-colors cursor-pointer focus:outline-none focus-visible:ring-2"
-                      style={{
-                        color: isActive ? theme.accentTextOnFill : theme.textSecondary,
-                        backgroundColor: isActive ? accent : 'transparent',
-                        fontWeight: isActive ? 600 : 400,
-                      }}
-                    >
-                      {session.name}
-                    </button>
-                  );
-                })}
-              </nav>
-            )}
+        {/* Second row: Session tabs (only when manual multi-session mode) and sermon metadata */}
+        {(() => {
+          const hasDatedSessions = sessions.some(
+            (s) => typeof s.serviceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.serviceDate)
+          );
+          const showSessionNav =
+            sessions.length > 1 && !(settings.autoSwitchByDate !== false && hasDatedSessions);
+          const showSermon =
+            settings.showSermonInfo && Boolean(activeSession.sermonTitle || activeSession.speaker);
+          if (!showSessionNav && !showSermon) return null;
+          return (
+            <div
+              className={`flex flex-wrap items-center justify-center gap-x-6 gap-y-2 ${
+                settings.showTicker ? 'pt-0' : 'pt-2.5'
+              }`}
+              style={{borderTop: settings.showTicker ? 'none' : `1px solid ${theme.border}`}}
+            >
+              {/* Functional session switcher buttons */}
+              {showSessionNav && (
+                <nav className="flex items-center gap-1" aria-label="场次切换">
+                  {sessions.map((session) => {
+                    const isActive = session.id === activeSession.id;
+                    return (
+                      <button
+                        key={session.id}
+                        type="button"
+                        onClick={() => onSelectSession(session.id)}
+                        className="px-3 py-1.5 text-sm whitespace-nowrap shrink-0 rounded-md transition-colors cursor-pointer focus:outline-none focus-visible:ring-2"
+                        style={{
+                          color: isActive ? theme.accentTextOnFill : theme.textSecondary,
+                          backgroundColor: isActive ? accent : 'transparent',
+                          fontWeight: isActive ? 600 : 400,
+                        }}
+                      >
+                        {session.name}
+                      </button>
+                    );
+                  })}
+                </nav>
+              )}
 
-            {/* Sermon info: speaker placed before sermon title, auto-scaled on one line */}
-            {settings.showSermonInfo && (activeSession.sermonTitle || activeSession.speaker) && (
-              <AutoFitLine
-                watchKey={`${activeSession.speaker || ''}|${activeSession.sermonTitle || ''}|${settings.fontStyle}`}
-                scale={scale}
-                className="font-normal tracking-wide"
-                style={{color: theme.textPrimary}}
-              >
-                <span style={{color: accent}}>证道：</span>
-                {activeSession.speaker && <span>{activeSession.speaker}</span>}
-                {activeSession.speaker && activeSession.sermonTitle && (
-                  <span className="mx-1" style={{color: theme.textMuted}} aria-hidden="true">
-                    ·
-                  </span>
-                )}
-                {activeSession.sermonTitle && <span>{activeSession.sermonTitle}</span>}
-              </AutoFitLine>
-            )}
-          </div>
-        )}
+              {/* Sermon info: speaker placed before sermon title, auto-scaled on one line */}
+              {showSermon && (
+                <AutoFitLine
+                  watchKey={`${activeSession.speaker || ''}|${activeSession.sermonTitle || ''}|${settings.fontStyle}`}
+                  scale={scale}
+                  className="font-normal tracking-wide"
+                  style={{color: theme.textPrimary}}
+                >
+                  <span style={{color: accent}}>证道：</span>
+                  {activeSession.speaker && <span>{activeSession.speaker}</span>}
+                  {activeSession.speaker && activeSession.sermonTitle && (
+                    <span className="mx-1" style={{color: theme.textMuted}} aria-hidden="true">
+                      ·
+                    </span>
+                  )}
+                  {activeSession.sermonTitle && <span>{activeSession.sermonTitle}</span>}
+                </AutoFitLine>
+              )}
+            </div>
+          );
+        })()}
       </div>
     </header>
   );

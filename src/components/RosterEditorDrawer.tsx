@@ -3,6 +3,8 @@ import type {User} from 'firebase/auth';
 import {
   ArrowDown,
   ArrowUp,
+  Calendar,
+  CalendarPlus,
   Check,
   Cloud,
   CloudOff,
@@ -36,17 +38,33 @@ import {
 } from '../firebase';
 import {createId, exportSessionAsCsv, exportStateAsJson} from '../utils/storage';
 
+import {
+  AUTO_SWITCH_LEAD_DAYS,
+  formatChineseDateLabel,
+  formatCompactChipLabel,
+  formatShortSessionName,
+  getDefaultTargetMonthISO,
+  getSessionScheduleStatus,
+} from '../utils/schedule';
+
 interface RosterEditorDrawerProps {
   open: boolean;
   onClose: () => void;
   state: AppState;
   activeSession: ServiceSession;
+  autoSwitchSessionId: string | null;
+  autoSwitchSummary: string;
   onUpdateProfile: (profile: Partial<ChurchProfile>) => void;
   onSelectSession: (id: string) => void;
   onUpdateSession: (sessionId: string, updater: (s: ServiceSession) => ServiceSession) => void;
   onAddSession: (name: string) => void;
   onDuplicateSession: (sessionId: string) => void;
   onDeleteSession: (sessionId: string) => void;
+  onToggleAutoSwitch: (enabled: boolean) => void;
+  onGenerateMonthSessions: (
+    monthISO: string,
+    keepStaffNames: boolean
+  ) => {created: number; skipped: number; capped: boolean};
   onImportState: (nextState: AppState) => void;
   onResetDefault: () => void;
   theme: ThemePalette;
@@ -70,12 +88,16 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
   onClose,
   state,
   activeSession,
+  autoSwitchSessionId,
+  autoSwitchSummary,
   onUpdateProfile,
   onSelectSession,
   onUpdateSession,
   onAddSession,
   onDuplicateSession,
   onDeleteSession,
+  onToggleAutoSwitch,
+  onGenerateMonthSessions,
   onImportState,
   onResetDefault,
   theme,
@@ -108,6 +130,9 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
   const [copiedDomain, setCopiedDomain] = useState(false);
   const [adminUidInput, setAdminUidInput] = useState('');
   const [adminNameInput, setAdminNameInput] = useState('');
+  const [showMonthPlanner, setShowMonthPlanner] = useState(false);
+  const [targetMonth, setTargetMonth] = useState(() => getDefaultTargetMonthISO(state.sessions));
+  const [keepStaffOnGenerate, setKeepStaffOnGenerate] = useState(true);
   const importRef = useRef<HTMLInputElement>(null);
 
   if (!open) return null;
@@ -623,11 +648,131 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
             <>
               {activeTab === 'roster' && (
             <>
-              {/* Active session selector & search */}
+              {/* Monthly schedule & 3-day auto-switch panel */}
+              <div
+                className="rounded-lg p-3 space-y-2.5"
+                style={{backgroundColor: subtleBg, border: `1px solid ${theme.border}`}}
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Calendar className="w-4 h-4 shrink-0" style={{color: accent}} />
+                    <span className="text-xs font-medium whitespace-nowrap">
+                      主日前 {AUTO_SWITCH_LEAD_DAYS} 天自动切换
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowMonthPlanner((v) => !v)}
+                      className="px-2.5 py-1 rounded text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: showMonthPlanner ? accent : 'transparent',
+                        color: showMonthPlanner ? theme.accentTextOnFill : theme.textSecondary,
+                        border: `1px solid ${showMonthPlanner ? accent : theme.border}`,
+                      }}
+                    >
+                      <CalendarPlus className="w-3.5 h-3.5" />
+                      <span>生成整月主日</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={state.settings.autoSwitchByDate !== false}
+                      onClick={() => {
+                        const next = !(state.settings.autoSwitchByDate !== false);
+                        onToggleAutoSwitch(next);
+                        showToast(
+                          next
+                            ? `已开启：主日前 ${AUTO_SWITCH_LEAD_DAYS} 天自动切换`
+                            : '已切换为手动固定展示'
+                        );
+                      }}
+                      className="relative w-9 h-5 rounded-full transition-colors cursor-pointer shrink-0"
+                      style={{
+                        backgroundColor:
+                          state.settings.autoSwitchByDate !== false ? accent : theme.border,
+                      }}
+                      aria-label="主日前3天自动切换开关"
+                    >
+                      <span
+                        className="absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all"
+                        style={{
+                          left: state.settings.autoSwitchByDate !== false ? '18px' : '2px',
+                        }}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                <p className="text-[11px] leading-relaxed" style={{color: theme.textMuted}}>
+                  {autoSwitchSummary}
+                </p>
+
+                {showMonthPlanner && (
+                  <div
+                    className="pt-2.5 space-y-2.5"
+                    style={{borderTop: `1px solid ${theme.border}`}}
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="month"
+                        value={targetMonth}
+                        onChange={(e) => setTargetMonth(e.target.value)}
+                        className="px-2.5 py-1.5 text-xs rounded-md outline-none tabular-nums"
+                        style={inputStyle}
+                        aria-label="选择排班月份"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!targetMonth) return;
+                          const result = onGenerateMonthSessions(targetMonth, keepStaffOnGenerate);
+                          if (result.created > 0) {
+                            showToast(
+                              result.capped
+                                ? `已生成 ${result.created} 个主日（已达 12 个上限）`
+                                : `已生成 ${result.created} 个主日排班${result.skipped > 0 ? `，跳过 ${result.skipped} 个已存在日期` : ''}`
+                            );
+                            setShowMonthPlanner(false);
+                          } else if (result.capped) {
+                            showToast('排班数量已达 12 个上限，请先删除过期主日');
+                          } else {
+                            showToast('所选月份的主日排班已全部存在');
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap"
+                        style={{backgroundColor: accent, color: theme.accentTextOnFill}}
+                      >
+                        一键生成主日排班
+                      </button>
+                      <span className="text-[11px]" style={{color: theme.textMuted}}>
+                        当前共 {state.sessions.length}/12 个场次
+                      </span>
+                    </div>
+                    <label
+                      className="flex items-center gap-2 text-[11px] cursor-pointer select-none"
+                      style={{color: theme.textSecondary}}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={keepStaffOnGenerate}
+                        onChange={(e) => setKeepStaffOnGenerate(e.target.checked)}
+                        className="accent-current"
+                      />
+                      <span>复制当前主日的岗位人员姓名（方便逐周微调）</span>
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              {/* Active session selector & quick date/sermon bar */}
               <div className="space-y-3">
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
                   {state.sessions.map((s) => {
                     const active = s.id === activeSession.id;
+                    const isAutoCurrent =
+                      state.settings.autoSwitchByDate !== false && s.id === autoSwitchSessionId;
+                    const status = getSessionScheduleStatus(s, autoSwitchSessionId);
                     return (
                       <button
                         key={s.id}
@@ -636,16 +781,128 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                           onSelectSession(s.id);
                           setExpandedGroupId(s.groups[0]?.id || '');
                         }}
-                        className="px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+                        className="px-2.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 transition-colors"
                         style={{
                           backgroundColor: active ? accent : subtleBg,
                           color: active ? theme.accentTextOnFill : theme.textSecondary,
                         }}
+                        title={`${s.name}（${status.label}）`}
                       >
-                        {s.name}
+                        {isAutoCurrent && (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{
+                              backgroundColor: active ? theme.accentTextOnFill : accent,
+                            }}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="tabular-nums">{formatCompactChipLabel(s)}</span>
                       </button>
                     );
                   })}
+                </div>
+
+                {/* Quick schedule date & sermon fields for currently selected Sunday */}
+                <div
+                  className="rounded-lg p-2.5 space-y-2"
+                  style={{border: `1px solid ${theme.border}`}}
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11px] font-medium" style={{color: theme.textSecondary}}>
+                      正在编辑：{activeSession.name}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {(() => {
+                        const st = getSessionScheduleStatus(activeSession, autoSwitchSessionId);
+                        return (
+                          <span
+                            className="text-[11px]"
+                            style={{
+                              color:
+                                st.tone === 'active'
+                                  ? accent
+                                  : st.tone === 'past'
+                                    ? theme.textMuted
+                                    : theme.textSecondary,
+                            }}
+                          >
+                            {st.label}
+                          </span>
+                        );
+                      })()}
+                      {state.sessions.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteSession(activeSession.id);
+                            showToast(`已删除：${activeSession.name}`);
+                          }}
+                          className="p-1 rounded cursor-pointer"
+                          style={{color: theme.statusNeeded}}
+                          title="删除此场次"
+                          aria-label="删除此场次"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="date"
+                      value={activeSession.serviceDate || ''}
+                      onChange={(e) => {
+                        const nextDate = e.target.value;
+                        onUpdateSession(activeSession.id, (s) => {
+                          const label = nextDate ? formatChineseDateLabel(nextDate) : s.dateLabel;
+                          const shortName = nextDate ? formatShortSessionName(nextDate) : s.name;
+                          const isAutoNamed =
+                            !s.serviceDate ||
+                            /^\d{1,2}月\d{1,2}日(主日|周[一二三四五六])$/.test(s.name) ||
+                            s.name === '主日崇拜';
+                          return {
+                            ...s,
+                            serviceDate: nextDate || undefined,
+                            dateLabel: label,
+                            name: isAutoNamed && nextDate ? shortName : s.name,
+                          };
+                        });
+                      }}
+                      className="px-2.5 py-1.5 text-xs rounded-md outline-none tabular-nums"
+                      style={inputStyle}
+                      aria-label="聚会日期"
+                      title="设置聚会日期（用于主日前 3 天自动切换）"
+                    />
+                    <input
+                      type="text"
+                      value={activeSession.speaker || ''}
+                      onChange={(e) =>
+                        onUpdateSession(activeSession.id, (s) => ({
+                          ...s,
+                          speaker: e.target.value,
+                        }))
+                      }
+                      placeholder="讲员姓名"
+                      className="px-2.5 py-1.5 text-xs rounded-md outline-none"
+                      style={inputStyle}
+                      aria-label="讲员"
+                    />
+                    <input
+                      type="text"
+                      value={activeSession.sermonTitle || ''}
+                      onChange={(e) =>
+                        onUpdateSession(activeSession.id, (s) => ({
+                          ...s,
+                          sermonTitle: e.target.value,
+                        }))
+                      }
+                      placeholder="证道题目"
+                      className="px-2.5 py-1.5 text-xs rounded-md outline-none"
+                      style={inputStyle}
+                      aria-label="证道题目"
+                    />
+                  </div>
                 </div>
 
                 <div className="relative">
@@ -1023,6 +1280,25 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
+                      聚会日期（用于自动切换）
+                    </label>
+                    <input
+                      type="date"
+                      value={activeSession.serviceDate || ''}
+                      onChange={(e) => {
+                        const nextDate = e.target.value;
+                        onUpdateSession(activeSession.id, (s) => ({
+                          ...s,
+                          serviceDate: nextDate || undefined,
+                          dateLabel: nextDate ? formatChineseDateLabel(nextDate) : s.dateLabel,
+                        }));
+                      }}
+                      className="w-full px-3 py-2 text-sm rounded-md outline-none tabular-nums"
+                      style={inputStyle}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
                       聚会时间
                     </label>
                     <input
@@ -1038,9 +1314,9 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                       style={inputStyle}
                     />
                   </div>
-                  <div>
+                  <div className="sm:col-span-2">
                     <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
-                      日期标注
+                      日期标注（大屏顶部显示）
                     </label>
                     <input
                       type="text"
