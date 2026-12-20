@@ -1128,7 +1128,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                 </h3>
                 <div className="space-y-2">
                   {state.profile.announcements.map((item, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
+                    <div key={idx} className="flex items-center gap-1.5">
                       <input
                         type="text"
                         value={item}
@@ -1137,22 +1137,57 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                           next[idx] = e.target.value;
                           onUpdateProfile({announcements: next});
                         }}
-                        className="flex-1 px-3 py-2 text-xs rounded-md outline-none"
+                        className="flex-1 min-w-0 px-3 py-2 text-xs rounded-md outline-none"
                         style={inputStyle}
                       />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateProfile({
-                            announcements: state.profile.announcements.filter((_, i) => i !== idx),
-                          })
-                        }
-                        className="w-8 h-8 rounded flex items-center justify-center cursor-pointer"
-                        style={{color: theme.statusNeeded}}
-                        aria-label="删除通知"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => {
+                            if (idx === 0) return;
+                            const next = [...state.profile.announcements];
+                            [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                            onUpdateProfile({announcements: next});
+                          }}
+                          className="w-7 h-7 rounded flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed transition-opacity"
+                          style={{color: theme.textMuted}}
+                          aria-label="上移通知"
+                          title="上移"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === state.profile.announcements.length - 1}
+                          onClick={() => {
+                            if (idx === state.profile.announcements.length - 1) return;
+                            const next = [...state.profile.announcements];
+                            [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+                            onUpdateProfile({announcements: next});
+                          }}
+                          className="w-7 h-7 rounded flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed transition-opacity"
+                          style={{color: theme.textMuted}}
+                          aria-label="下移通知"
+                          title="下移"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateProfile({
+                              announcements: state.profile.announcements.filter((_, i) => i !== idx),
+                            })
+                          }
+                          className="w-7 h-7 rounded flex items-center justify-center cursor-pointer"
+                          style={{color: theme.statusNeeded}}
+                          aria-label="删除通知"
+                          title="删除"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
