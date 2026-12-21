@@ -3,7 +3,7 @@ import {ServiceSession} from '../types/roster';
 const ISO_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
 const WEEKDAY_NAMES = ['主日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
-export const AUTO_SWITCH_LEAD_DAYS = 3;
+export const AUTO_SWITCH_LEAD_DAYS = 4;
 
 export function formatLocalDateISO(date: Date): string {
   const y = date.getFullYear();

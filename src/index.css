@@ -24,6 +24,15 @@
   }
 }
 
+/* Prevent iOS Safari / WeChat auto-zoom on input focus (triggered when font-size < 16px) */
+@media (max-width: 767px), (hover: none) and (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+
 .font-display-serif {
   font-family: "Noto Serif SC", "Cormorant Garamond", "Songti SC", "STSong", Georgia, serif;
 }

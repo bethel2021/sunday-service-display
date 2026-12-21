@@ -34,7 +34,7 @@ export interface ServiceSession {
   timeRange: string;
   location: string;
   dateLabel: string; // e.g. "主日" or specific Sunday label
-  serviceDate?: string; // ISO date YYYY-MM-DD for automatic 3-day pre-Sunday switching
+  serviceDate?: string; // ISO date YYYY-MM-DD for automatic 4-day pre-Sunday switching
   sermonTitle?: string;
   speaker?: string;
   groups: MinistryGroup[];
@@ -91,7 +91,7 @@ export interface DisplaySettings {
   isAutoScrollPaused: boolean;
   autoHideControls: boolean;
   showHeaderDivider: boolean;
-  autoSwitchByDate?: boolean; // Automatically display upcoming Sunday roster 3 days in advance
+  autoSwitchByDate?: boolean; // Automatically display upcoming Sunday roster 4 days in advance
 }
 
 export interface ChurchProfile {

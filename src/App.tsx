@@ -23,7 +23,7 @@ import {DisplayHeader} from './components/DisplayHeader';
 import {MinistryGroupCard} from './components/MinistryGroupCard';
 import {RosterEditorDrawer} from './components/RosterEditorDrawer';
 import {SettingsDrawer} from './components/SettingsDrawer';
-import {DEFAULT_APP_STATE, THEMES} from './data/defaults';
+import {THEMES} from './data/defaults';
 import {
   checkUserIsAdmin,
   getActiveRoomId,
@@ -1441,10 +1441,6 @@ export default function App() {
         onImportState={(next) => {
           if (!authUserRef.current || !isAdminRef.current) return;
           commitState(() => next);
-        }}
-        onResetDefault={() => {
-          if (!authUserRef.current || !isAdminRef.current) return;
-          commitState(() => ({...DEFAULT_APP_STATE, updatedAt: Date.now()}));
         }}
         theme={theme}
         accent={accent}

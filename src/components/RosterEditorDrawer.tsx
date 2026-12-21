@@ -16,7 +16,6 @@ import {
   LogOut,
   Plus,
   RefreshCw,
-  RotateCcw,
   Search,
   Trash2,
   Upload,
@@ -69,7 +68,6 @@ interface RosterEditorDrawerProps {
     keepStaffNames: boolean
   ) => {created: number; skipped: number; capped: boolean; notAllowed?: boolean};
   onImportState: (nextState: AppState) => void;
-  onResetDefault: () => void;
   theme: ThemePalette;
   accent: string;
   roomId: string;
@@ -105,7 +103,6 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
   onToggleAutoSwitch,
   onGenerateMonthSessions,
   onImportState,
-  onResetDefault,
   theme,
   accent,
   roomId,
@@ -121,7 +118,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
   onForceSync,
   onDiscardUnsynced,
 }) => {
-  const [activeTab, setActiveTab] = useState<EditorTab>('roster');
+  const [activeTab, setActiveTab] = useState<EditorTab>('header');
   const [searchTerm, setSearchTerm] = useState('');
   const [expandedGroupId, setExpandedGroupId] = useState<string>(
     activeSession.groups[0]?.id || ''
@@ -132,7 +129,6 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedUid, setCopiedUid] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [confirmReset, setConfirmReset] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<AuthErrorDetails | null>(null);
   const [copiedDomain, setCopiedDomain] = useState(false);
@@ -402,26 +398,37 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
       >
         {/* Header */}
         <div
-          className="shrink-0 px-6 py-4 flex items-center justify-between"
+          className="shrink-0 px-5 sm:px-6 py-3.5 sm:py-4 space-y-1.5"
           style={{borderBottom: `1px solid ${theme.border}`}}
         >
-          <div>
-            <h2 className="text-base font-semibold tracking-wide">服事人员与内容管理</h2>
-            <p className="text-xs mt-0.5 truncate" style={{color: theme.textMuted}}>
-              {authUser && isAdmin
-                ? `${isOwnerAdmin ? '唯一主管理员' : '授权协同同工'}${authUser.email ? `（${authUser.email}）` : ''} · 改完点击「立即同步」推送至大屏`
-                : '登录管理员账号后编辑草稿，手动点击「立即同步」推送至大屏'}
-            </p>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-base font-semibold tracking-wide min-w-0">服事人员与内容管理</h2>
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer shrink-0"
+              style={{color: theme.textSecondary, backgroundColor: subtleBg}}
+              aria-label="关闭编辑面板"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer"
-            style={{color: theme.textSecondary, backgroundColor: subtleBg}}
-            aria-label="关闭编辑面板"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="text-xs leading-relaxed break-words" style={{color: theme.textMuted}}>
+            {authUser && isAdmin ? (
+              <>
+                <span className="inline-block max-w-full break-all">
+                  {isOwnerAdmin ? '唯一主管理员' : '授权协同同工'}
+                  {authUser.email ? `（${authUser.email}）` : ''}
+                </span>
+                <span className="hidden sm:inline mx-1.5" aria-hidden="true">
+                  ·
+                </span>
+                <span className="block sm:inline">改完点击「立即同步」推送至大屏</span>
+              </>
+            ) : (
+              <span>登录管理员账号后编辑草稿，手动点击「立即同步」推送至大屏</span>
+            )}
+          </div>
         </div>
 
         {/* Cloud sync auth bar */}
@@ -610,8 +617,8 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
         >
           {(
             [
-              {id: 'roster', label: '事工与名单'},
               {id: 'header', label: '堂次与公告'},
+              {id: 'roster', label: '事工与名单'},
               {id: 'data', label: '云端与投屏'},
             ] as {id: EditorTab; label: string}[]
           ).map((tab) => {
@@ -755,7 +762,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                         backgroundColor:
                           state.settings.autoSwitchByDate !== false ? accent : theme.border,
                       }}
-                      aria-label="主日前3天自动切换开关"
+                      aria-label={`主日前${AUTO_SWITCH_LEAD_DAYS}天自动切换开关`}
                     >
                       <span
                         className="absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all"
@@ -1259,7 +1266,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
 
               {/* Add new ministry group */}
               <div
-                className="pt-3 flex items-center gap-2"
+                className="pt-3 flex items-center gap-2 min-w-0"
                 style={{borderTop: `1px solid ${theme.border}`}}
               >
                 <input
@@ -1267,17 +1274,17 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                   value={newGroupName}
                   onChange={(e) => setNewGroupName(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleAddGroup()}
-                  placeholder="输入新事工组名称（如：翻译事工）"
-                  className="flex-1 px-3 py-2 text-sm rounded-md outline-none"
+                  placeholder="新事工组名称（如：翻译事工）"
+                  className="flex-1 min-w-0 w-0 px-3 py-2 text-sm rounded-md outline-none"
                   style={inputStyle}
                 />
                 <button
                   type="button"
                   onClick={handleAddGroup}
-                  className="px-4 py-2 text-sm font-medium rounded-md flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  className="px-3.5 py-2 text-sm font-medium rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                   style={{backgroundColor: accent, color: theme.accentTextOnFill}}
                 >
-                  <Plus className="w-4 h-4" />
+                  <Plus className="w-4 h-4 shrink-0" />
                   <span>新增组别</span>
                 </button>
               </div>
@@ -1477,7 +1484,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                     value={newSessionName}
                     onChange={(e) => setNewSessionName(e.target.value)}
                     placeholder="新增场次名称（如：第三堂 · 晚堂崇拜）"
-                    className="flex-1 px-3 py-2 text-xs rounded-md outline-none"
+                    className="flex-1 min-w-0 w-0 px-3 py-2 text-xs rounded-md outline-none"
                     style={inputStyle}
                   />
                   <button
@@ -1489,7 +1496,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                       setNewSessionName('');
                       showToast(`已新增场次：${trimmed}`);
                     }}
-                    className="px-3 py-2 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer"
+                    className="px-3 py-2 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer"
                     style={{backgroundColor: subtleBg, color: accent, border: `1px solid ${theme.border}`}}
                   >
                     + 新增场次
@@ -1584,7 +1591,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                       }
                     }}
                     placeholder="添加一条新的滚动通知…"
-                    className="flex-1 px-3 py-2 text-xs rounded-md outline-none"
+                    className="flex-1 min-w-0 w-0 px-3 py-2 text-xs rounded-md outline-none"
                     style={inputStyle}
                   />
                   <button
@@ -1596,7 +1603,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                       });
                       setNewAnnouncement('');
                     }}
-                    className="px-3.5 py-2 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap"
+                    className="px-3.5 py-2 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap shrink-0"
                     style={{backgroundColor: accent, color: theme.accentTextOnFill}}
                   >
                     添加
@@ -1746,55 +1753,6 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                   <Upload className="w-4 h-4" />
                   <span>导入 JSON 备份文件</span>
                 </button>
-              </section>
-
-              {/* Reset sample data */}
-              <section className="pt-4 space-y-3" style={{borderTop: `1px solid ${theme.border}`}}>
-                <h3 className="text-xs font-medium tracking-wider" style={{color: theme.textMuted}}>
-                  恢复示例数据
-                </h3>
-                {!confirmReset ? (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmReset(true)}
-                    className="px-4 py-2 text-xs font-medium rounded-md flex items-center gap-1.5 cursor-pointer"
-                    style={{backgroundColor: subtleBg, color: theme.statusNeeded, border: `1px solid ${theme.border}`}}
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>重置为默认示例名单与样式</span>
-                  </button>
-                ) : (
-                  <div
-                    className="p-3 rounded-lg flex items-center justify-between gap-3"
-                    style={{border: `1px solid ${theme.statusNeeded}`, backgroundColor: subtleBg}}
-                  >
-                    <span className="text-xs" style={{color: theme.textPrimary}}>
-                      确认清空当前修改并恢复示例数据吗？
-                    </span>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setConfirmReset(false)}
-                        className="px-3 py-1.5 text-xs rounded cursor-pointer"
-                        style={{color: theme.textSecondary}}
-                      >
-                        取消
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onResetDefault();
-                          setConfirmReset(false);
-                          showToast('已恢复默认示例数据');
-                        }}
-                        className="px-3 py-1.5 text-xs font-semibold rounded text-white cursor-pointer"
-                        style={{backgroundColor: '#9B2226'}}
-                      >
-                        确认重置
-                      </button>
-                    </div>
-                  </div>
-                )}
               </section>
             </>
           )}
