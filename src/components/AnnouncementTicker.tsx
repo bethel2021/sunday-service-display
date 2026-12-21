@@ -150,7 +150,7 @@ export const AnnouncementTicker: React.FC<AnnouncementTickerProps> = ({
           ? `rgba(${theme.scrimBase}, 0.86)`
           : `rgba(${theme.scrimBase}, 0.92)`,
       }}
-      aria-label="教会通知公告"
+      aria-label="家事报道"
     >
       {/* Left fixed label */}
       <div
@@ -161,7 +161,7 @@ export const AnnouncementTicker: React.FC<AnnouncementTickerProps> = ({
           fontSize: `${0.82 * Math.min(fontScale, 1.2)}rem`,
         }}
       >
-        通知提醒
+        家事报道
       </div>
 
       {/* Smooth rAF marquee viewport */}

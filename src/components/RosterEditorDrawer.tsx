@@ -1510,7 +1510,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                 style={{borderTop: `1px solid ${theme.border}`}}
               >
                 <h3 className="text-xs font-medium tracking-wider" style={{color: theme.textMuted}}>
-                  滚动通知提醒
+                  滚动家事报道
                 </h3>
                 <div className="space-y-2">
                   {state.profile.announcements.map((item, idx) => (
@@ -1538,7 +1538,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                           }}
                           className="w-7 h-7 rounded flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed transition-opacity"
                           style={{color: theme.textMuted}}
-                          aria-label="上移通知"
+                          aria-label="上移家事报道"
                           title="上移"
                         >
                           <ArrowUp className="w-3.5 h-3.5" />
@@ -1554,7 +1554,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                           }}
                           className="w-7 h-7 rounded flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed transition-opacity"
                           style={{color: theme.textMuted}}
-                          aria-label="下移通知"
+                          aria-label="下移家事报道"
                           title="下移"
                         >
                           <ArrowDown className="w-3.5 h-3.5" />
@@ -1568,7 +1568,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                           }
                           className="w-7 h-7 rounded flex items-center justify-center cursor-pointer"
                           style={{color: theme.statusNeeded}}
-                          aria-label="删除通知"
+                          aria-label="删除家事报道"
                           title="删除"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1590,7 +1590,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                         setNewAnnouncement('');
                       }
                     }}
-                    placeholder="添加一条新的滚动通知…"
+                    placeholder="添加一条新的家事报道…"
                     className="flex-1 min-w-0 w-0 px-3 py-2 text-xs rounded-md outline-none"
                     style={inputStyle}
                   />
