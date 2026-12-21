@@ -103,7 +103,7 @@ export const BroadcastListHeader: React.FC<BroadcastListProps> = ({
                     {String(groupIdx + 1).padStart(2, '0')}.
                   </span>
                   <h2
-                    className={`${titleFontClass} font-semibold tracking-wide whitespace-nowrap truncate`}
+                    className={`${titleFontClass} font-bold tracking-wide whitespace-nowrap truncate`}
                     style={{
                       color: theme.textPrimary,
                       fontSize: `clamp(${(0.9 * scale).toFixed(2)}rem, ${(1.55 * scale).toFixed(2)}vw, ${(1.7 * scale).toFixed(2)}rem)`,
@@ -197,7 +197,7 @@ export const BroadcastListView: React.FC<BroadcastListViewProps> = ({
                   {String(groupIdx + 1).padStart(2, '0')}.
                 </span>
                 <h2
-                  className={`${titleFontClass} font-semibold tracking-wide whitespace-nowrap truncate`}
+                  className={`${titleFontClass} font-bold tracking-wide whitespace-nowrap truncate`}
                   style={{
                     color: theme.textPrimary,
                     fontSize: `clamp(${(0.9 * scale).toFixed(2)}rem, ${(1.55 * scale).toFixed(2)}vw, ${(1.7 * scale).toFixed(2)}rem)`,

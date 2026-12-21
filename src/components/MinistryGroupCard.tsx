@@ -93,7 +93,7 @@ export const MinistryGroupCard: React.FC<MinistryGroupCardProps> = ({
               </span>
             )}
             <h2
-              className={`${titleFontClass} font-semibold tracking-wide whitespace-nowrap truncate`}
+              className={`${titleFontClass} font-bold tracking-wide whitespace-nowrap truncate`}
               style={{
                 color: theme.textPrimary,
                 fontSize: `clamp(${(1.05 * scale).toFixed(2)}rem, ${(1.4 * scale).toFixed(2)}vw, ${(1.45 * scale).toFixed(2)}rem)`,
