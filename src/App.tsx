@@ -14,9 +14,12 @@ import {
   Pause,
   Play,
   Plus,
+  RotateCw,
   SlidersHorizontal,
+  Smartphone,
   Users,
   VolumeX,
+  X,
 } from 'lucide-react';
 import {BroadcastListHeader, BroadcastListView} from './components/BroadcastListView';
 import {DisplayHeader} from './components/DisplayHeader';
@@ -116,6 +119,11 @@ export default function App() {
       return false;
     }
   });
+  const [isPortraitPhone, setIsPortraitPhone] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.innerWidth <= 639 && window.innerHeight > window.innerWidth;
+  });
+  const [rotateHintDismissed, setRotateHintDismissed] = useState(false);
 
   const [roomId] = useState<string>(() => getActiveRoomId());
   const [authUser, setAuthUser] = useState<User | null>(null);
@@ -684,6 +692,20 @@ export default function App() {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  // Track portrait phone viewport so landscape tip shows only on vertical small screens
+  useEffect(() => {
+    const checkViewport = () => {
+      setIsPortraitPhone(window.innerWidth <= 639 && window.innerHeight > window.innerWidth);
+    };
+    checkViewport();
+    window.addEventListener('resize', checkViewport);
+    window.addEventListener('orientationchange', checkViewport);
+    return () => {
+      window.removeEventListener('resize', checkViewport);
+      window.removeEventListener('orientationchange', checkViewport);
+    };
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
@@ -1576,6 +1598,63 @@ export default function App() {
               ) : (
                 <Maximize2 className="w-4 h-4" />
               )}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Portrait phone landscape viewing reminder */}
+      {isPortraitPhone && !rotateHintDismissed && !editorOpen && !settingsOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center px-6"
+          style={{backgroundColor: 'rgba(0, 0, 0, 0.36)', backdropFilter: 'blur(3px)'}}
+          onClick={() => setRotateHintDismissed(true)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="建议横屏观看"
+        >
+          <div
+            className="relative w-full max-w-[300px] rounded-2xl p-5 shadow-2xl flex flex-col items-center text-center gap-3"
+            style={{
+              backgroundColor: theme.isDark ? 'rgba(15, 23, 42, 0.96)' : 'rgba(255, 255, 255, 0.98)',
+              border: `1px solid ${theme.border}`,
+              color: theme.textPrimary,
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setRotateHintDismissed(true)}
+              className="absolute top-3 right-3 w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition-opacity hover:opacity-75"
+              style={{color: theme.textMuted}}
+              aria-label="关闭提示"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div
+              className="w-12 h-12 rounded-xl flex items-center justify-center relative"
+              style={{backgroundColor: theme.isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.05)'}}
+              aria-hidden="true"
+            >
+              <Smartphone className="w-6 h-6 rotate-90" style={{color: accent}} />
+              <RotateCw className="w-3.5 h-3.5 absolute -top-1 -right-1" style={{color: accent}} />
+            </div>
+
+            <h2 className="text-base font-semibold tracking-wide whitespace-nowrap">
+              建议横屏观看
+            </h2>
+            <p className="text-xs leading-relaxed" style={{color: theme.textSecondary}}>
+              手机竖屏宽度有限，部分同工姓名可能无法完整显示。将手机旋转至横屏，可更清晰完整地浏览全部安排。
+            </p>
+
+            <button
+              type="button"
+              onClick={() => setRotateHintDismissed(true)}
+              className="mt-1 h-9 px-6 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition-opacity hover:opacity-90"
+              style={{backgroundColor: accent, color: theme.accentTextOnFill}}
+            >
+              知道了
             </button>
           </div>
         </div>
