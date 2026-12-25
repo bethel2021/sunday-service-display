@@ -124,6 +124,13 @@ export default function App() {
     return window.innerWidth <= 639 && window.innerHeight > window.innerWidth;
   });
   const [rotateHintDismissed, setRotateHintDismissed] = useState(false);
+  const [isIOS] = useState<boolean>(() => {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    const isClassicIOS = /iPhone|iPad|iPod/i.test(ua);
+    const isIPadOS = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+    return isClassicIOS || isIPadOS;
+  });
 
   const [roomId] = useState<string>(() => getActiveRoomId());
   const [authUser, setAuthUser] = useState<User | null>(null);
@@ -1429,38 +1436,40 @@ export default function App() {
 
       {/* Floating sleek control dock (auto-hides on idle) */}
       {isPureScreenMode ? (
-        <div
-          className={`fixed z-40 right-3 sm:right-6 bottom-14 sm:bottom-16 transition-all duration-300 ${
-            !isFullscreen || showToolbar
-              ? 'opacity-100 translate-y-0'
-              : 'opacity-0 translate-y-2 pointer-events-none'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            className="h-9 sm:h-10 px-3 sm:px-3.5 rounded-xl shadow-2xl backdrop-blur-md text-xs sm:text-sm font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-opacity hover:opacity-90"
-            style={{
-              backgroundColor: theme.isDark ? 'rgba(15, 23, 42, 0.86)' : 'rgba(255, 255, 255, 0.92)',
-              border: `1px solid ${theme.border}`,
-              color: theme.textPrimary,
-            }}
-            title={isFullscreen ? '退出全屏 (F)' : '全屏展示 (F)'}
-            aria-label={isFullscreen ? '退出全屏' : '全屏展示'}
+        !isIOS && (
+          <div
+            className={`fixed z-40 right-3 sm:right-6 bottom-14 sm:bottom-16 transition-all duration-300 ${
+              !isFullscreen || showToolbar
+                ? 'opacity-100 translate-y-0'
+                : 'opacity-0 translate-y-2 pointer-events-none'
+            }`}
           >
-            {isFullscreen ? (
-              <>
-                <Minimize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" style={{color: accent}} />
-                <span>退出全屏</span>
-              </>
-            ) : (
-              <>
-                <Maximize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" style={{color: accent}} />
-                <span>全屏展示</span>
-              </>
-            )}
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="h-9 sm:h-10 px-3 sm:px-3.5 rounded-xl shadow-2xl backdrop-blur-md text-xs sm:text-sm font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-opacity hover:opacity-90"
+              style={{
+                backgroundColor: theme.isDark ? 'rgba(15, 23, 42, 0.86)' : 'rgba(255, 255, 255, 0.92)',
+                border: `1px solid ${theme.border}`,
+                color: theme.textPrimary,
+              }}
+              title={isFullscreen ? '退出全屏 (F)' : '全屏展示 (F)'}
+              aria-label={isFullscreen ? '退出全屏' : '全屏展示'}
+            >
+              {isFullscreen ? (
+                <>
+                  <Minimize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" style={{color: accent}} />
+                  <span>退出全屏</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" style={{color: accent}} />
+                  <span>全屏展示</span>
+                </>
+              )}
+            </button>
+          </div>
+        )
       ) : (
         <div
           className={`fixed z-40 left-3 right-3 sm:left-auto sm:right-6 flex justify-center sm:justify-end bottom-14 sm:bottom-16 transition-all duration-300 ${
@@ -1584,21 +1593,23 @@ export default function App() {
               </span>
             </button>
 
-            {/* Fullscreen toggle */}
-            <button
-              type="button"
-              onClick={toggleFullscreen}
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center cursor-pointer transition-colors shrink-0"
-              style={{color: theme.textSecondary}}
-              title={isFullscreen ? '退出全屏 (F)' : '全屏大屏展示 (F)'}
-              aria-label={isFullscreen ? '退出全屏' : '全屏大屏展示'}
-            >
-              {isFullscreen ? (
-                <Minimize2 className="w-4 h-4" />
-              ) : (
-                <Maximize2 className="w-4 h-4" />
-              )}
-            </button>
+            {/* Fullscreen toggle (hidden on iOS where Web Fullscreen API is unsupported) */}
+            {!isIOS && (
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                style={{color: theme.textSecondary}}
+                title={isFullscreen ? '退出全屏 (F)' : '全屏大屏展示 (F)'}
+                aria-label={isFullscreen ? '退出全屏' : '全屏大屏展示'}
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-4 h-4" />
+                ) : (
+                  <Maximize2 className="w-4 h-4" />
+                )}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -1645,7 +1656,7 @@ export default function App() {
               建议横屏观看
             </h2>
             <p className="text-xs leading-relaxed" style={{color: theme.textSecondary}}>
-              手机竖屏宽度有限，部分同工姓名可能无法完整显示。将手机旋转至横屏，可更清晰完整地浏览全部安排。
+              将手机旋转至横屏，可清晰完整地浏览全部安排。
             </p>
 
             <button
