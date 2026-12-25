@@ -10,6 +10,7 @@
     padding: 0;
     overflow: hidden;
     overscroll-behavior: none;
+    background-color: #0E1525;
     font-family: "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -149,9 +150,24 @@ input[type="range"].control-slider::-moz-range-thumb {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
 }
 
+@keyframes skeleton-pulse {
+  0%,
+  100% {
+    opacity: 0.42;
+  }
+  50% {
+    opacity: 0.78;
+  }
+}
+
+.animate-skeleton {
+  animation: skeleton-pulse 1.5s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-marquee,
-  .animate-spotlight-enter {
+  .animate-spotlight-enter,
+  .animate-skeleton {
     animation: none !important;
   }
 }

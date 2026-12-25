@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import type {User} from 'firebase/auth';
 import {
   ChevronLeft,
@@ -21,8 +21,13 @@ import {
 import {BroadcastListHeader, BroadcastListView} from './components/BroadcastListView';
 import {DisplayHeader} from './components/DisplayHeader';
 import {MinistryGroupCard} from './components/MinistryGroupCard';
-import {RosterEditorDrawer} from './components/RosterEditorDrawer';
-import {SettingsDrawer} from './components/SettingsDrawer';
+
+const RosterEditorDrawer = lazy(() =>
+  import('./components/RosterEditorDrawer').then((m) => ({default: m.RosterEditorDrawer}))
+);
+const SettingsDrawer = lazy(() =>
+  import('./components/SettingsDrawer').then((m) => ({default: m.SettingsDrawer}))
+);
 import {THEMES} from './data/defaults';
 import {
   checkUserIsAdmin,
@@ -44,6 +49,7 @@ import {
 import {
   createId,
   loadAppState,
+  loadInitialAppState,
   saveAppState,
   STORAGE_KEY,
   SYNC_CHANNEL_NAME,
@@ -85,9 +91,18 @@ function saveUnsyncedFlag(value: boolean): void {
 }
 
 export default function App() {
-  const [state, setState] = useState<AppState>(() => loadAppState());
+  const initialRef = useRef<{state: AppState; hasCache: boolean} | null>(null);
+  if (!initialRef.current) {
+    initialRef.current = loadInitialAppState();
+  }
+  const [state, setState] = useState<AppState>(() => initialRef.current!.state);
+  const [awaitingCloudData, setAwaitingCloudData] = useState<boolean>(
+    () => !initialRef.current!.hasCache
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [settingsMounted, setSettingsMounted] = useState(false);
+  const [editorMounted, setEditorMounted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isHoveringMain, setIsHoveringMain] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
@@ -122,6 +137,7 @@ export default function App() {
   const authUserRef = useRef<User | null>(null);
   const isAdminRef = useRef<boolean>(false);
   const hasUnsyncedRef = useRef<boolean>(hasUnsyncedChanges);
+  const connectionCheckedRef = useRef<boolean>(false);
 
   latestStateRef.current = state;
   authUserRef.current = authUser;
@@ -527,26 +543,58 @@ export default function App() {
     [commitState, nowDateKey]
   );
 
-  // Startup Firebase connection check & Auth subscription
+  // Auth subscription (kept lightweight; testConnection deferred until after initial roster fetch)
   useEffect(() => {
-    testConnection();
     const unsubAuth = subscribeAuth(async (user) => {
       setAuthUser(user);
       const admin = await checkUserIsAdmin(user);
       setIsAdmin(admin);
     });
+    const fallbackConnTimer = window.setTimeout(() => {
+      if (!connectionCheckedRef.current) {
+        connectionCheckedRef.current = true;
+        testConnection();
+      }
+    }, 3500);
     return () => {
+      window.clearTimeout(fallbackConnTimer);
       unsubAuth();
     };
   }, []);
 
+  // Lazily mount drawers only once opened so initial JS bundle parses & fetches faster
+  useEffect(() => {
+    if (settingsOpen) setSettingsMounted(true);
+  }, [settingsOpen]);
+
+  useEffect(() => {
+    if (editorOpen) setEditorMounted(true);
+  }, [editorOpen]);
+
+  // Safety timeout so a blocked/slow network never leaves first-time visitors stuck on skeleton
+  useEffect(() => {
+    if (!awaitingCloudData) return;
+    const timer = window.setTimeout(() => {
+      setAwaitingCloudData(false);
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [awaitingCloudData]);
+
   // Real-time Firestore cloud subscription (public read so display TVs sync without login)
   useEffect(() => {
     setSyncStatus('connecting');
+    const runDeferredConnectionCheck = () => {
+      if (!connectionCheckedRef.current) {
+        connectionCheckedRef.current = true;
+        testConnection();
+      }
+    };
     const unsub = subscribeCloudRoster(
       roomId,
       (payload) => {
+        runDeferredConnectionCheck();
         if (!payload) {
+          setAwaitingCloudData(false);
           setSyncStatus('synced');
           return;
         }
@@ -557,6 +605,7 @@ export default function App() {
 
         // Preserve unsaved local admin drafts until explicitly synced or discarded
         if (hasUnsyncedRef.current && authUserRef.current && isAdminRef.current) {
+          setAwaitingCloudData(false);
           return;
         }
 
@@ -580,8 +629,16 @@ export default function App() {
           }
           return merged;
         });
+        setEditorSessionId((prevId) =>
+          payload.state.sessions.some((s) => s.id === prevId)
+            ? prevId
+            : payload.state.activeSessionId
+        );
+        setAwaitingCloudData(false);
       },
       (err) => {
+        runDeferredConnectionCheck();
+        setAwaitingCloudData(false);
         const msg = err instanceof Error ? err.message : String(err);
         if (msg.includes('offline')) {
           setSyncStatus('offline');
@@ -1033,6 +1090,85 @@ export default function App() {
 
   const showToolbar = !settings.autoHideControls || controlsVisible || settingsOpen || editorOpen;
 
+  if (awaitingCloudData) {
+    return (
+      <div
+        className="relative w-full h-screen flex flex-col overflow-hidden select-none"
+        style={{backgroundColor: theme.bg, color: theme.textPrimary}}
+        aria-busy="true"
+        aria-label="正在加载主日事工安排"
+      >
+        <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 sm:px-10 md:px-16 text-center">
+          <div className="max-w-3xl mx-auto flex flex-col items-center gap-5 sm:gap-6">
+            <div className="flex items-center justify-center gap-3.5 sm:gap-5 w-full max-w-xs sm:max-w-sm">
+              <span
+                className="h-px flex-1"
+                style={{backgroundColor: accent, opacity: 0.45}}
+                aria-hidden="true"
+              />
+              <span
+                className="text-xs sm:text-sm font-medium tracking-[0.28em] whitespace-nowrap"
+                style={{color: accent}}
+              >
+                主日经文
+              </span>
+              <span
+                className="h-px flex-1"
+                style={{backgroundColor: accent, opacity: 0.45}}
+                aria-hidden="true"
+              />
+            </div>
+
+            <blockquote
+              className="font-display-serif font-medium tracking-wide leading-relaxed sm:leading-loose"
+              style={{
+                color: theme.textPrimary,
+                fontSize: 'clamp(1.2rem, 2.3vw, 2.1rem)',
+              }}
+            >
+              「{profile.scripture}」
+            </blockquote>
+
+            {profile.scriptureRef && (
+              <p
+                className="text-sm sm:text-base tracking-widest"
+                style={{color: accent}}
+              >
+                — {profile.scriptureRef}
+              </p>
+            )}
+
+            <p
+              className="mt-4 text-xs sm:text-sm tracking-wider animate-skeleton"
+              style={{color: theme.textMuted}}
+            >
+              正在加载最新主日事工安排…
+            </p>
+          </div>
+        </main>
+
+        <footer
+          className="relative z-20 shrink-0 w-full px-3 sm:px-6 md:px-8 lg:px-12 pt-2.5 sm:pt-3 pb-[max(0.625rem,env(safe-area-inset-bottom))]"
+          style={{borderTop: `1px solid ${theme.border}`, backgroundColor: theme.surface}}
+        >
+          <div className="max-w-[1920px] mx-auto flex items-center justify-center gap-2 text-center">
+            <VolumeX
+              className="w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0"
+              style={{color: accent}}
+              aria-hidden="true"
+            />
+            <p
+              className="font-normal tracking-wide leading-snug"
+              style={{color: theme.textPrimary, fontSize: 'clamp(0.78rem, 1.08vw, 1.18rem)'}}
+            >
+              聚会期间请将手机模式调为静音或震动，谢谢！
+            </p>
+          </div>
+        </footer>
+      </div>
+    );
+  }
+
   return (
     <div
       className="relative w-full h-screen flex flex-col overflow-hidden select-none"
@@ -1412,51 +1548,57 @@ export default function App() {
         </div>
       )}
 
-      {/* Drawers */}
-      <SettingsDrawer
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        settings={settings}
-        onUpdate={updateSettings}
-        theme={theme}
-        accent={accent}
-      />
+      {/* Drawers (lazy-loaded on first open to speed up initial page load) */}
+      <Suspense fallback={null}>
+        {settingsMounted && (
+          <SettingsDrawer
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            settings={settings}
+            onUpdate={updateSettings}
+            theme={theme}
+            accent={accent}
+          />
+        )}
 
-      <RosterEditorDrawer
-        open={editorOpen}
-        onClose={() => setEditorOpen(false)}
-        state={state}
-        activeSession={editorSession}
-        autoSwitchSessionId={autoResolution.session?.id || null}
-        autoSwitchSummary={autoSwitchSummary}
-        nowDateKey={nowDateKey}
-        onUpdateProfile={updateProfile}
-        onSelectSession={selectEditorSession}
-        onUpdateSession={updateSession}
-        onAddSession={addSession}
-        onDuplicateSession={duplicateSession}
-        onDeleteSession={deleteSession}
-        onToggleAutoSwitch={toggleAutoSwitch}
-        onGenerateMonthSessions={generateMonthSessions}
-        onImportState={(next) => {
-          if (!authUserRef.current || !isAdminRef.current) return;
-          commitState(() => next);
-        }}
-        theme={theme}
-        accent={accent}
-        roomId={roomId}
-        authUser={authUser}
-        isAdmin={isAdmin}
-        isOwnerAdmin={isOwnerAdmin(authUser)}
-        syncStatus={syncStatus}
-        syncError={syncError}
-        lastSyncedAt={lastSyncedAt}
-        hasUnsyncedChanges={hasUnsyncedChanges}
-        onSignIn={handleSignIn}
-        onSignOut={handleSignOut}
-        onForceSync={handleForceSync}
-        onDiscardUnsynced={handleDiscardUnsynced}
-      />
+        {editorMounted && (
+          <RosterEditorDrawer
+            open={editorOpen}
+            onClose={() => setEditorOpen(false)}
+            state={state}
+            activeSession={editorSession}
+            autoSwitchSessionId={autoResolution.session?.id || null}
+            autoSwitchSummary={autoSwitchSummary}
+            nowDateKey={nowDateKey}
+            onUpdateProfile={updateProfile}
+            onSelectSession={selectEditorSession}
+            onUpdateSession={updateSession}
+            onAddSession={addSession}
+            onDuplicateSession={duplicateSession}
+            onDeleteSession={deleteSession}
+            onToggleAutoSwitch={toggleAutoSwitch}
+            onGenerateMonthSessions={generateMonthSessions}
+            onImportState={(next) => {
+              if (!authUserRef.current || !isAdminRef.current) return;
+              commitState(() => next);
+            }}
+            theme={theme}
+            accent={accent}
+            roomId={roomId}
+            authUser={authUser}
+            isAdmin={isAdmin}
+            isOwnerAdmin={isOwnerAdmin(authUser)}
+            syncStatus={syncStatus}
+            syncError={syncError}
+            lastSyncedAt={lastSyncedAt}
+            hasUnsyncedChanges={hasUnsyncedChanges}
+            onSignIn={handleSignIn}
+            onSignOut={handleSignOut}
+            onForceSync={handleForceSync}
+            onDiscardUnsynced={handleDiscardUnsynced}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

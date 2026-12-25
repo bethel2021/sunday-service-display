@@ -78,13 +78,13 @@ export function normalizeSessionGroups(session: ServiceSession): ServiceSession 
   return session;
 }
 
-export function loadAppState(): AppState {
+export function loadInitialAppState(): {state: AppState; hasCache: boolean} {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_APP_STATE;
+    if (!raw) return {state: DEFAULT_APP_STATE, hasCache: false};
     const parsed = JSON.parse(raw) as Partial<AppState>;
     if (!parsed || !Array.isArray(parsed.sessions) || parsed.sessions.length === 0) {
-      return DEFAULT_APP_STATE;
+      return {state: DEFAULT_APP_STATE, hasCache: false};
     }
     const rawBackdrop = parsed.settings?.backdropImageUrl || SANCTUARY_BACKDROP_URL;
     const normalizedBackdrop = rawBackdrop.startsWith('/src/assets/')
@@ -98,23 +98,30 @@ export function loadAppState(): AppState {
     const normalizedSessions = parsed.sessions.map(normalizeSessionGroups);
     const activeExists = normalizedSessions.some((s) => s.id === parsed.activeSessionId);
     return {
-      profile: {
-        ...DEFAULT_APP_STATE.profile,
-        ...(parsed.profile || {}),
-        announcements: Array.isArray(parsed.profile?.announcements)
-          ? parsed.profile.announcements
-          : DEFAULT_APP_STATE.profile.announcements,
+      hasCache: true,
+      state: {
+        profile: {
+          ...DEFAULT_APP_STATE.profile,
+          ...(parsed.profile || {}),
+          announcements: Array.isArray(parsed.profile?.announcements)
+            ? parsed.profile.announcements
+            : DEFAULT_APP_STATE.profile.announcements,
+        },
+        sessions: normalizedSessions,
+        activeSessionId: activeExists
+          ? (parsed.activeSessionId as string)
+          : normalizedSessions[0].id,
+        settings: mergedSettings,
+        updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
       },
-      sessions: normalizedSessions,
-      activeSessionId: activeExists
-        ? (parsed.activeSessionId as string)
-        : normalizedSessions[0].id,
-      settings: mergedSettings,
-      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
     };
   } catch {
-    return DEFAULT_APP_STATE;
+    return {state: DEFAULT_APP_STATE, hasCache: false};
   }
+}
+
+export function loadAppState(): AppState {
+  return loadInitialAppState().state;
 }
 
 export function saveAppState(state: AppState): void {

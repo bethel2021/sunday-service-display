@@ -75,7 +75,7 @@ export const BroadcastListHeader: React.FC<BroadcastListProps> = ({
 
   return (
     <div
-      className="relative z-20 shrink-0 px-3 sm:px-6 md:px-8 lg:px-12 pt-5 md:pt-6"
+      className="relative z-20 shrink-0 px-3 sm:px-6 md:px-8 lg:px-12 pt-2 md:pt-2"
       style={{
         backgroundColor: settings.useBackdropImage
           ? `rgba(${theme.scrimBase}, 0.78)`
@@ -89,7 +89,7 @@ export const BroadcastListHeader: React.FC<BroadcastListProps> = ({
             <div key={group.id} className="w-full min-w-0">
               {/* Category header */}
               <div
-                className="flex items-baseline justify-between gap-2 pb-2.5 sm:pb-3 mb-1 whitespace-nowrap"
+                className="flex items-baseline justify-between gap-2 pb-1.5 mb-0 whitespace-nowrap"
                 style={{borderBottom: `1px solid ${accent}`}}
               >
                 <div className="flex items-baseline gap-2 min-w-0">
@@ -138,13 +138,13 @@ export const BroadcastListHeader: React.FC<BroadcastListProps> = ({
                       fontSize: headFontSize,
                     }}
                   >
-                    <th className={`py-2.5 pr-1.5 sm:pr-2 font-normal whitespace-nowrap ${colWidths.num}`}>
+                    <th className={`py-1.5 pr-1.5 sm:pr-2 font-normal whitespace-nowrap ${colWidths.num}`}>
                       序号
                     </th>
-                    <th className={`py-2.5 px-1.5 sm:px-2 font-normal whitespace-nowrap ${colWidths.role}`}>
+                    <th className={`py-1.5 px-1.5 sm:px-2 font-normal whitespace-nowrap ${colWidths.role}`}>
                       岗位名称
                     </th>
-                    <th className={`py-2.5 pl-1.5 sm:pl-2 font-normal whitespace-nowrap ${colWidths.staff}`}>
+                    <th className={`py-1.5 pl-1.5 sm:pl-2 font-normal whitespace-nowrap ${colWidths.staff}`}>
                       服事人员
                     </th>
                   </tr>
@@ -183,7 +183,7 @@ export const BroadcastListView: React.FC<BroadcastListViewProps> = ({
         <section key={group.id} className="w-full min-w-0">
           {!hideHeader && (
             <div
-              className="flex items-baseline justify-between gap-2 pb-2.5 sm:pb-3 mb-1 whitespace-nowrap"
+              className="flex items-baseline justify-between gap-2 pb-1.5 mb-0 whitespace-nowrap"
               style={{borderBottom: `1px solid ${accent}`}}
             >
               <div className="flex items-baseline gap-2 min-w-0">
@@ -235,13 +235,13 @@ export const BroadcastListView: React.FC<BroadcastListViewProps> = ({
                       fontSize: headFontSize,
                     }}
                   >
-                    <th className={`py-2.5 pr-1.5 sm:pr-2 font-normal whitespace-nowrap ${colWidths.num}`}>
+                    <th className={`py-1.5 pr-1.5 sm:pr-2 font-normal whitespace-nowrap ${colWidths.num}`}>
                       序号
                     </th>
-                    <th className={`py-2.5 px-1.5 sm:px-2 font-normal whitespace-nowrap ${colWidths.role}`}>
+                    <th className={`py-1.5 px-1.5 sm:px-2 font-normal whitespace-nowrap ${colWidths.role}`}>
                       岗位名称
                     </th>
-                    <th className={`py-2.5 pl-1.5 sm:pl-2 font-normal whitespace-nowrap ${colWidths.staff}`}>
+                    <th className={`py-1.5 pl-1.5 sm:pl-2 font-normal whitespace-nowrap ${colWidths.staff}`}>
                       服事人员
                     </th>
                   </tr>
