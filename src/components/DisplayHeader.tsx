@@ -74,7 +74,7 @@ const AutoFitLine: React.FC<AutoFitLineProps> = ({
     <div ref={containerRef} className="w-full min-w-0 flex justify-center overflow-hidden">
       <span
         ref={textRef}
-        className={`inline-block whitespace-nowrap leading-snug ${className}`}
+        className={`inline-block whitespace-nowrap leading-tight ${className}`}
         style={style}
       >
         {children}
@@ -108,7 +108,7 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
   const scale = settings.fontScale;
 
   const paddingY =
-    settings.density === 'compact' ? 'py-3.5' : settings.density === 'spacious' ? 'py-6' : 'py-5';
+    settings.density === 'compact' ? 'py-2' : settings.density === 'spacious' ? 'py-3.5' : 'py-2.5';
 
   return (
     <header
@@ -121,11 +121,11 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
         backdropFilter: settings.useBackdropImage ? 'blur(8px)' : 'none',
       }}
     >
-      <div className="max-w-[1920px] mx-auto flex flex-col gap-3">
+      <div className="max-w-[1920px] mx-auto flex flex-col gap-1.5">
         {/* Centered identity & main title responsive across phone and desktop */}
         <div className="flex flex-col items-center text-center min-w-0">
           <div
-            className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-xs md:text-sm tracking-wider"
+            className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 text-xs md:text-sm tracking-wider leading-tight"
             style={{color: theme.textMuted}}
           >
             <span className="font-medium" style={{color: accent}}>
@@ -150,7 +150,7 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
           </div>
 
           <h1
-            className={`${titleFontClass} font-semibold tracking-wide leading-tight mt-2 sm:mt-2.5 mb-0.5 text-center whitespace-nowrap max-w-full`}
+            className={`${titleFontClass} font-semibold tracking-wide leading-tight mt-0.5 mb-0 text-center whitespace-nowrap max-w-full`}
             style={{
               color: theme.textPrimary,
               fontSize: `clamp(${(1.25 * Math.min(scale, 1.35)).toFixed(2)}rem, ${(2.4 * scale).toFixed(2)}vw, ${(2.85 * scale).toFixed(2)}rem)`,
@@ -185,7 +185,7 @@ export const DisplayHeader: React.FC<DisplayHeaderProps> = ({
           return (
             <div
               className={`flex flex-wrap items-center justify-center gap-x-6 gap-y-2 ${
-                settings.showTicker ? 'pt-0' : 'pt-2.5'
+                settings.showTicker ? 'pt-0' : 'pt-1.5'
               }`}
               style={{borderTop: settings.showTicker ? 'none' : `1px solid ${theme.border}`}}
             >
