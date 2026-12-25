@@ -1656,7 +1656,7 @@ export default function App() {
               建议横屏观看
             </h2>
             <p className="text-xs leading-relaxed" style={{color: theme.textSecondary}}>
-              将手机旋转至横屏，可清晰完整地浏览全部安排。
+              手机竖屏位置有限，将手机旋转至横屏，可清晰完整地浏览全部安排。
             </p>
 
             <button
