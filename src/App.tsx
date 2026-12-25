@@ -1406,7 +1406,40 @@ export default function App() {
       </footer>
 
       {/* Floating sleek control dock (auto-hides on idle) */}
-      {!isPureScreenMode && (
+      {isPureScreenMode ? (
+        <div
+          className={`fixed z-40 right-3 sm:right-6 bottom-14 sm:bottom-16 transition-all duration-300 ${
+            !isFullscreen || showToolbar
+              ? 'opacity-100 translate-y-0'
+              : 'opacity-0 translate-y-2 pointer-events-none'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            className="h-9 sm:h-10 px-3 sm:px-3.5 rounded-xl shadow-2xl backdrop-blur-md text-xs sm:text-sm font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-opacity hover:opacity-90"
+            style={{
+              backgroundColor: theme.isDark ? 'rgba(15, 23, 42, 0.86)' : 'rgba(255, 255, 255, 0.92)',
+              border: `1px solid ${theme.border}`,
+              color: theme.textPrimary,
+            }}
+            title={isFullscreen ? '退出全屏 (F)' : '全屏展示 (F)'}
+            aria-label={isFullscreen ? '退出全屏' : '全屏展示'}
+          >
+            {isFullscreen ? (
+              <>
+                <Minimize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" style={{color: accent}} />
+                <span>退出全屏</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" style={{color: accent}} />
+                <span>全屏展示</span>
+              </>
+            )}
+          </button>
+        </div>
+      ) : (
         <div
           className={`fixed z-40 left-3 right-3 sm:left-auto sm:right-6 flex justify-center sm:justify-end bottom-14 sm:bottom-16 transition-all duration-300 ${
             showToolbar ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2 pointer-events-none'
