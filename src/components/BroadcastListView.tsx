@@ -42,9 +42,9 @@ function useListMetrics(groups: MinistryGroup[], settings: DisplaySettings) {
     : `clamp(${(0.75 * scale).toFixed(2)}rem, ${(1.05 * scale).toFixed(2)}vw, ${(1.1 * scale).toFixed(2)}rem)`;
 
   const colWidths = {
-    num: isSplit ? 'w-[13%]' : 'w-[14%] sm:w-[10%]',
-    role: isSplit ? 'w-[35%]' : 'w-[36%] sm:w-[32%]',
-    staff: isSplit ? 'w-[52%]' : 'w-[50%] sm:w-[58%]',
+    num: isSplit ? 'w-[12%] sm:w-[10%] lg:w-[8%]' : 'w-[12%] sm:w-[9%] lg:w-[7%]',
+    role: isSplit ? 'w-[31%] sm:w-[27%] lg:w-[24%]' : 'w-[28%] sm:w-[24%] lg:w-[22%]',
+    staff: isSplit ? 'w-[57%] sm:w-[63%] lg:w-[68%]' : 'w-[60%] sm:w-[67%] lg:w-[71%]',
   };
 
   return {
@@ -138,13 +138,13 @@ export const BroadcastListHeader: React.FC<BroadcastListProps> = ({
                       fontSize: headFontSize,
                     }}
                   >
-                    <th className={`py-1.5 pr-1.5 sm:pr-2 font-normal whitespace-nowrap ${colWidths.num}`}>
+                    <th className={`py-1.5 pr-1 font-normal whitespace-nowrap ${colWidths.num}`}>
                       序号
                     </th>
-                    <th className={`py-1.5 px-1.5 sm:px-2 font-normal whitespace-nowrap ${colWidths.role}`}>
+                    <th className={`py-1.5 pl-1 pr-1 font-normal whitespace-nowrap ${colWidths.role}`}>
                       岗位名称
                     </th>
-                    <th className={`py-1.5 pl-1.5 sm:pl-2 font-normal whitespace-nowrap ${colWidths.staff}`}>
+                    <th className={`py-1.5 pl-1 font-normal whitespace-nowrap ${colWidths.staff}`}>
                       服事人员
                     </th>
                   </tr>
@@ -235,13 +235,13 @@ export const BroadcastListView: React.FC<BroadcastListViewProps> = ({
                       fontSize: headFontSize,
                     }}
                   >
-                    <th className={`py-1.5 pr-1.5 sm:pr-2 font-normal whitespace-nowrap ${colWidths.num}`}>
+                    <th className={`py-1.5 pr-1 font-normal whitespace-nowrap ${colWidths.num}`}>
                       序号
                     </th>
-                    <th className={`py-1.5 px-1.5 sm:px-2 font-normal whitespace-nowrap ${colWidths.role}`}>
+                    <th className={`py-1.5 pl-1 pr-1 font-normal whitespace-nowrap ${colWidths.role}`}>
                       岗位名称
                     </th>
-                    <th className={`py-1.5 pl-1.5 sm:pl-2 font-normal whitespace-nowrap ${colWidths.staff}`}>
+                    <th className={`py-1.5 pl-1 font-normal whitespace-nowrap ${colWidths.staff}`}>
                       服事人员
                     </th>
                   </tr>
@@ -273,19 +273,19 @@ export const BroadcastListView: React.FC<BroadcastListViewProps> = ({
                       }}
                     >
                       <td
-                        className={`${rowPadY} pr-1.5 sm:pr-2 tabular-nums whitespace-nowrap align-middle`}
+                        className={`${rowPadY} pr-1 tabular-nums whitespace-nowrap align-middle`}
                         style={{color: accent, fontSize: numFontSize, fontWeight: 500}}
                       >
                         {String(roleIdx + 1).padStart(2, '0')}
                       </td>
                       <td
-                        className={`${rowPadY} px-1.5 sm:px-2 font-semibold whitespace-nowrap truncate align-middle`}
+                        className={`${rowPadY} pl-1 pr-1 font-semibold whitespace-nowrap truncate align-middle`}
                         style={{color: theme.textPrimary, fontSize: roleFontSize}}
                       >
                         {role.title}
                       </td>
                       <td
-                        className={`${rowPadY} pl-1.5 sm:pl-2 font-medium whitespace-pre truncate align-middle`}
+                        className={`${rowPadY} pl-1 font-medium whitespace-pre truncate align-middle`}
                         style={{
                           color: staffText ? theme.textPrimary : theme.textMuted,
                           fontSize: staffFontSize,
