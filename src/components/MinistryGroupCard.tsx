@@ -69,8 +69,8 @@ export const MinistryGroupCard: React.FC<MinistryGroupCardProps> = ({
 
   const formattedIndex = String(index + 1).padStart(2, '0');
   const numFontSize = `clamp(${(0.76 * scale).toFixed(2)}rem, ${(0.95 * scale).toFixed(2)}vw, ${(1.0 * scale).toFixed(2)}rem)`;
-  const roleFontSize = `clamp(${(1.0 * scale).toFixed(2)}rem, ${(1.34 * scale).toFixed(2)}vw, ${(1.4 * scale).toFixed(2)}rem)`;
-  const staffFontSize = `clamp(${(1.0 * scale).toFixed(2)}rem, ${(1.34 * scale).toFixed(2)}vw, ${(1.42 * scale).toFixed(2)}rem)`;
+  const roleFontSize = `clamp(${(1.08 * scale).toFixed(2)}rem, ${(1.46 * scale).toFixed(2)}vw, ${(1.55 * scale).toFixed(2)}rem)`;
+  const staffFontSize = `clamp(${(1.08 * scale).toFixed(2)}rem, ${(1.46 * scale).toFixed(2)}vw, ${(1.58 * scale).toFixed(2)}rem)`;
 
   return (
     <article

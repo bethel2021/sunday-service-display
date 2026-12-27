@@ -32,11 +32,11 @@ function useListMetrics(groups: MinistryGroup[], settings: DisplaySettings) {
     ? `clamp(${(0.68 * scale).toFixed(2)}rem, ${(0.92 * scale).toFixed(2)}vw, ${(1.08 * scale).toFixed(2)}rem)`
     : `clamp(${(0.78 * scale).toFixed(2)}rem, ${(1.15 * scale).toFixed(2)}vw, ${(1.2 * scale).toFixed(2)}rem)`;
   const roleFontSize = isSplit
-    ? `clamp(${(0.86 * scale).toFixed(2)}rem, ${(1.26 * scale).toFixed(2)}vw, ${(1.5 * scale).toFixed(2)}rem)`
-    : `clamp(${(1.04 * scale).toFixed(2)}rem, ${(1.72 * scale).toFixed(2)}vw, ${(1.85 * scale).toFixed(2)}rem)`;
+    ? `clamp(${(0.94 * scale).toFixed(2)}rem, ${(1.38 * scale).toFixed(2)}vw, ${(1.65 * scale).toFixed(2)}rem)`
+    : `clamp(${(1.12 * scale).toFixed(2)}rem, ${(1.84 * scale).toFixed(2)}vw, ${(2.0 * scale).toFixed(2)}rem)`;
   const staffFontSize = isSplit
-    ? `clamp(${(0.86 * scale).toFixed(2)}rem, ${(1.26 * scale).toFixed(2)}vw, ${(1.5 * scale).toFixed(2)}rem)`
-    : `clamp(${(1.04 * scale).toFixed(2)}rem, ${(1.72 * scale).toFixed(2)}vw, ${(1.85 * scale).toFixed(2)}rem)`;
+    ? `clamp(${(0.94 * scale).toFixed(2)}rem, ${(1.38 * scale).toFixed(2)}vw, ${(1.65 * scale).toFixed(2)}rem)`
+    : `clamp(${(1.12 * scale).toFixed(2)}rem, ${(1.84 * scale).toFixed(2)}vw, ${(2.0 * scale).toFixed(2)}rem)`;
   const headFontSize = isSplit
     ? `clamp(${(0.66 * scale).toFixed(2)}rem, ${(0.88 * scale).toFixed(2)}vw, ${(0.98 * scale).toFixed(2)}rem)`
     : `clamp(${(0.75 * scale).toFixed(2)}rem, ${(1.05 * scale).toFixed(2)}vw, ${(1.1 * scale).toFixed(2)}rem)`;
