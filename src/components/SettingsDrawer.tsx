@@ -558,8 +558,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   </div>
                   <input
                     type="range"
-                    min={0.85}
-                    max={1.45}
+                    min={0.8}
+                    max={1.5}
                     step={0.05}
                     value={settings.fontScale}
                     onChange={(e) => onUpdate({fontScale: Number(e.target.value)})}

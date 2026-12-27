@@ -14,6 +14,7 @@ import {
   Lock,
   LogIn,
   LogOut,
+  Minus,
   Plus,
   RefreshCw,
   Search,
@@ -25,6 +26,7 @@ import {
 import {
   AppState,
   ChurchProfile,
+  DisplaySettings,
   MinistryGroup,
   MinistryRole,
   ServiceSession,
@@ -63,6 +65,7 @@ interface RosterEditorDrawerProps {
   onDuplicateSession: (sessionId: string) => void;
   onDeleteSession: (sessionId: string) => void;
   onToggleAutoSwitch: (enabled: boolean) => void;
+  onUpdateSettings: (partial: Partial<DisplaySettings>) => void;
   onGenerateMonthSessions: (
     monthISO: string,
     keepStaffNames: boolean
@@ -101,6 +104,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
   onDuplicateSession,
   onDeleteSession,
   onToggleAutoSwitch,
+  onUpdateSettings,
   onGenerateMonthSessions,
   onImportState,
   theme,
@@ -1609,6 +1613,97 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                     添加
                   </button>
                 </div>
+              </section>
+
+              {/* Font size adjustment */}
+              <section
+                className="space-y-3 pt-4"
+                style={{borderTop: `1px solid ${theme.border}`}}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-medium tracking-wider" style={{color: theme.textMuted}}>
+                    显示字号调节
+                  </h3>
+                  <span
+                    className="tabular-nums text-xs font-semibold"
+                    style={{color: accent}}
+                  >
+                    {Math.round(state.settings.fontScale * 100)}%
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={state.settings.fontScale <= 0.8}
+                    onClick={() => {
+                      const next = Math.max(0.8, Math.round((state.settings.fontScale - 0.05) * 100) / 100);
+                      onUpdateSettings({fontScale: next});
+                    }}
+                    className="w-8 h-8 rounded-md flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed transition-opacity"
+                    style={{backgroundColor: subtleBg, border: `1px solid ${theme.border}`, color: theme.textPrimary}}
+                    aria-label="减小字号"
+                    title="减小 5%"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <input
+                    type="range"
+                    min={0.8}
+                    max={1.5}
+                    step={0.05}
+                    value={state.settings.fontScale}
+                    onChange={(e) => onUpdateSettings({fontScale: Number(e.target.value)})}
+                    className="flex-1 min-w-0 control-slider"
+                    style={{color: accent}}
+                    aria-label="显示字号缩放滑块"
+                  />
+                  <button
+                    type="button"
+                    disabled={state.settings.fontScale >= 1.5}
+                    onClick={() => {
+                      const next = Math.min(1.5, Math.round((state.settings.fontScale + 0.05) * 100) / 100);
+                      onUpdateSettings({fontScale: next});
+                    }}
+                    className="w-8 h-8 rounded-md flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed transition-opacity"
+                    style={{backgroundColor: subtleBg, border: `1px solid ${theme.border}`, color: theme.textPrimary}}
+                    aria-label="增大字号"
+                    title="增大 5%"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-5 gap-1.5">
+                  {[
+                    {label: '90%', value: 0.9},
+                    {label: '100%', value: 1},
+                    {label: '110%', value: 1.1},
+                    {label: '120%', value: 1.2},
+                    {label: '135%', value: 1.35},
+                  ].map((preset) => {
+                    const active = Math.abs(state.settings.fontScale - preset.value) < 0.001;
+                    return (
+                      <button
+                        key={preset.value}
+                        type="button"
+                        onClick={() => onUpdateSettings({fontScale: preset.value})}
+                        className="py-1.5 rounded-md text-xs font-medium tabular-nums whitespace-nowrap cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: active ? accent : subtleBg,
+                          color: active ? theme.accentTextOnFill : theme.textSecondary,
+                          border: `1px solid ${active ? accent : theme.border}`,
+                        }}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <p className="text-[11px] leading-relaxed" style={{color: theme.textMuted}}>
+                  调整后本机立即预览生效，点击顶部「立即同步」后推送至所有大屏终端。
+                </p>
               </section>
             </>
           )}

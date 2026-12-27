@@ -1700,6 +1700,10 @@ export default function App() {
             onDuplicateSession={duplicateSession}
             onDeleteSession={deleteSession}
             onToggleAutoSwitch={toggleAutoSwitch}
+            onUpdateSettings={(partial) => {
+              if (!authUserRef.current || !isAdminRef.current) return;
+              updateSettings(partial);
+            }}
             onGenerateMonthSessions={generateMonthSessions}
             onImportState={(next) => {
               if (!authUserRef.current || !isAdminRef.current) return;
