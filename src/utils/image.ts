@@ -115,7 +115,8 @@ export interface PreparedRosterImage {
   sizeBytes: number;
 }
 
-const MAX_ROSTER_UPLOAD_BYTES = 4.5 * 1024 * 1024;
+const MAX_ROSTER_PASSTHROUGH_BYTES = 900 * 1024;
+const MAX_ROSTER_UPLOAD_BYTES = 1.6 * 1024 * 1024;
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -152,10 +153,13 @@ function renderToWhiteJpegDataUrl(
 
 /**
  * Prepares a ministry schedule table screenshot for server-side recognition.
- * Preserves sharp original PNG/WebP/JPEG bytes when within size limits so small Chinese names stay crisp.
+ * Preserves sharp original PNG/WebP/JPEG bytes under 900KB and smoothly scales larger photos
+ * into crisp white-background JPEGs to avoid proxy payload limits and timeouts.
  */
 export async function prepareRosterImageForUpload(file: File): Promise<PreparedRosterImage> {
-  if (!file.type.startsWith('image/')) {
+  const isImageMime = file.type.startsWith('image/');
+  const isImageExt = /\.(png|jpe?g|webp|heic|heif)$/i.test(file.name || '');
+  if (!isImageMime && !isImageExt) {
     throw new Error('请选择图片文件（支持 PNG、JPG、WebP 格式）');
   }
   if (file.size > 25 * 1024 * 1024) {
@@ -167,7 +171,7 @@ export async function prepareRosterImageForUpload(file: File): Promise<PreparedR
       ? (file.type as SupportedBackdropMime)
       : null;
 
-  if (supportedMime && file.size <= MAX_ROSTER_UPLOAD_BYTES) {
+  if (supportedMime && file.size <= MAX_ROSTER_PASSTHROUGH_BYTES) {
     const dataUrl = await readFileAsDataUrl(file);
     const commaIdx = dataUrl.indexOf(',');
     if (commaIdx > 0 && parseImageDataUrlMime(dataUrl)) {
@@ -182,9 +186,10 @@ export async function prepareRosterImageForUpload(file: File): Promise<PreparedR
 
   const img = await loadImageElement(file);
   const attempts: Array<{maxEdge: number; quality: number}> = [
-    {maxEdge: 2200, quality: 0.9},
-    {maxEdge: 1920, quality: 0.85},
-    {maxEdge: 1600, quality: 0.78},
+    {maxEdge: 1920, quality: 0.88},
+    {maxEdge: 1800, quality: 0.82},
+    {maxEdge: 1600, quality: 0.76},
+    {maxEdge: 1400, quality: 0.7},
   ];
   for (const {maxEdge, quality} of attempts) {
     const dataUrl = renderToWhiteJpegDataUrl(img, maxEdge, quality);

@@ -112,26 +112,120 @@ export const RosterImageImportModal: React.FC<RosterImageImportModalProps> = ({
       const prepared = await prepareRosterImageForUpload(file);
       setPreviewUrl(prepared.previewUrl);
 
-      const idToken = await authUser.getIdToken();
-      const response = await fetch('/api/parse-roster-image', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          mimeType: prepared.mimeType,
-          base64: prepared.base64,
-        }),
-      });
+      const requestParse = async (forceRefreshToken: boolean): Promise<Partial<ParsedRosterResponse>> => {
+        const idToken = await authUser.getIdToken(forceRefreshToken);
+        const response = await fetch('/api/parse-roster-image', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream, application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            mimeType: prepared.mimeType,
+            base64: prepared.base64,
+          }),
+        });
 
-      const data = (await response.json().catch(() => ({}))) as Partial<ParsedRosterResponse> & {
-        error?: string;
+        if (response.status === 401 && !forceRefreshToken) {
+          return requestParse(true);
+        }
+
+        const contentType = (response.headers.get('content-type') || '').toLowerCase();
+
+        if (!response.ok) {
+          let errMsg = '';
+          if (contentType.includes('application/json')) {
+            const errBody = (await response.json().catch(() => ({}))) as {error?: string};
+            errMsg = errBody.error || '';
+          }
+          if (!errMsg) {
+            if (response.status === 404) {
+              errMsg = '当前访问地址暂未启用图片识别接口，请在最新预览页面重试或重新发布应用';
+            } else if (response.status === 413) {
+              errMsg = '图片体积过大，请裁剪至表格区域后再上传';
+            } else if (response.status === 502 || response.status === 504) {
+              errMsg = '识别服务响应超时，请裁剪至单月或单周表格后重试';
+            } else {
+              errMsg = `识别失败（HTTP ${response.status}）`;
+            }
+          }
+          throw new Error(errMsg);
+        }
+
+        if (contentType.includes('text/event-stream')) {
+          const reader = response.body?.getReader();
+          if (!reader) {
+            throw new Error('识别响应中断，请稍后重试');
+          }
+          const decoder = new TextDecoder();
+          let buffer = '';
+          let finalResult: Partial<ParsedRosterResponse> | null = null;
+          let streamError: string | null = null;
+
+          const processBlock = (block: string) => {
+            const lines = block.split('\n');
+            let eventName = 'message';
+            const dataLines: string[] = [];
+            for (const line of lines) {
+              if (line.startsWith(':')) continue;
+              if (line.startsWith('event:')) {
+                eventName = line.slice(6).trim();
+              } else if (line.startsWith('data:')) {
+                dataLines.push(line.slice(5).trim());
+              }
+            }
+            if (dataLines.length === 0) return;
+            const payloadStr = dataLines.join('\n');
+            let parsedPayload: (Partial<ParsedRosterResponse> & {error?: string}) | null = null;
+            try {
+              parsedPayload = JSON.parse(payloadStr) as Partial<ParsedRosterResponse> & {
+                error?: string;
+              };
+            } catch {
+              if (eventName === 'error' || eventName === 'result') {
+                streamError = '识别结果解析异常，请重试';
+              }
+              return;
+            }
+            if (eventName === 'error') {
+              streamError = parsedPayload.error || '图片识别失败，请稍后重试';
+            } else if (eventName === 'result') {
+              finalResult = parsedPayload;
+            }
+          };
+
+          while (true) {
+            const {value, done} = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, {stream: true}).replace(/\r\n/g, '\n');
+            let sepIdx = buffer.indexOf('\n\n');
+            while (sepIdx !== -1) {
+              const block = buffer.slice(0, sepIdx);
+              buffer = buffer.slice(sepIdx + 2);
+              processBlock(block);
+              sepIdx = buffer.indexOf('\n\n');
+            }
+          }
+          if (buffer.trim()) {
+            processBlock(buffer.trim());
+          }
+          if (streamError) {
+            throw new Error(streamError);
+          }
+          if (!finalResult) {
+            throw new Error('识别连接提前结束，请稍后重试');
+          }
+          return finalResult;
+        }
+
+        const data = (await response.json().catch(() => {
+          throw new Error('识别接口返回了非预期内容，请刷新页面后重试');
+        })) as Partial<ParsedRosterResponse> & {error?: string};
+        return data;
       };
 
-      if (!response.ok) {
-        throw new Error(data.error || `识别失败（${response.status}）`);
-      }
+      const data = await requestParse(false);
 
       if (!Array.isArray(data.columns) || data.columns.length === 0) {
         throw new Error('未能从图片中识别出有效的日期列，请更换清晰图片重试');
