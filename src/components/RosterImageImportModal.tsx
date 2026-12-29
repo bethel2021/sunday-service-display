@@ -12,7 +12,6 @@ import {
 import {
   ParsedRosterColumn,
   ParsedRosterResponse,
-  PRESET_JAN_31_ROSTER,
 } from '../data/presets';
 import {ServiceSession, ThemePalette} from '../types/roster';
 import {prepareRosterImageForUpload} from '../utils/image';
@@ -70,27 +69,6 @@ export const RosterImageImportModal: React.FC<RosterImageImportModalProps> = ({
     if (parsing) return;
     resetAll();
     onClose();
-  };
-
-  const handleLoadPresetJan31 = () => {
-    setErrorMsg(null);
-    setPreviewUrl(null);
-    const cloned: ParsedRosterColumn = {
-      ...PRESET_JAN_31_ROSTER,
-      roles: PRESET_JAN_31_ROSTER.roles.map((r) => ({...r})),
-    };
-    setParsed({
-      churchName: '伯特利教会',
-      title: '2027年1月份主日事工汇总表',
-      year: 2027,
-      month: 1,
-      scripture: '至于我和我家，我们必定事奉耶和华。',
-      scriptureRef: '约书亚记 24:15',
-      columns: [cloned],
-    });
-    setSelectedIndices([0]);
-    setActivePreviewIdx(0);
-    setImportMode('by-date');
   };
 
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -421,32 +399,6 @@ export const RosterImageImportModal: React.FC<RosterImageImportModalProps> = ({
                     alt="待识别的排班表预览"
                     className="max-h-40 w-auto object-contain"
                   />
-                </div>
-              )}
-
-              {/* Quick preset shortcut for the verified 2027-01-31 roster */}
-              {!parsing && (
-                <div
-                  className="rounded-lg p-3 flex items-center justify-between gap-3 flex-wrap"
-                  style={{backgroundColor: subtleBg, border: `1px solid ${theme.border}`}}
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium">已核对的 2027年1月31日 排班名单</div>
-                    <div className="text-[11px] mt-0.5" style={{color: theme.textMuted}}>
-                      主日事工岗位 16 项 · 主日学与团契 8 项
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleLoadPresetJan31}
-                    className="px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap"
-                    style={{
-                      backgroundColor: accent,
-                      color: theme.accentTextOnFill,
-                    }}
-                  >
-                    预览并导入 1月31日
-                  </button>
                 </div>
               )}
             </div>

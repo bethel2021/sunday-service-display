@@ -42,9 +42,25 @@ class ErrorBoundary extends React.Component<
           }}
         >
           <h1 style={{fontSize: '1.25rem', marginBottom: '0.75rem'}}>页面加载时出现异常</h1>
-          <p style={{fontSize: '0.875rem', color: '#8B95A7', maxWidth: '480px', wordBreak: 'break-word'}}>
+          <p style={{fontSize: '0.875rem', color: '#8B95A7', maxWidth: '480px', wordBreak: 'break-word', marginBottom: '1.25rem'}}>
             {this.state.message}
           </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            style={{
+              padding: '0.625rem 1.25rem',
+              borderRadius: '0.5rem',
+              backgroundColor: '#D4AF63',
+              color: '#0E1525',
+              fontWeight: 600,
+              fontSize: '0.875rem',
+              border: 'none',
+              cursor: 'pointer',
+            }}
+          >
+            重新加载页面
+          </button>
         </div>
       );
     }

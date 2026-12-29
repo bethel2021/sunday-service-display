@@ -58,9 +58,11 @@ import {
 import {extractCloudBackdropVersion} from './utils/image';
 import {
   createId,
+  isSafeBackdropUrl,
   loadAppState,
   loadCachedBackdrop,
   loadInitialAppState,
+  sanitizeImportedAppState,
   saveAppState,
   saveCachedBackdrop,
   STORAGE_KEY,
@@ -184,26 +186,28 @@ export default function App() {
   const [resolvedBackdropUrl, setResolvedBackdropUrl] = useState<string>(() => {
     const raw = state.settings.backdropImageUrl;
     const version = extractCloudBackdropVersion(raw);
-    if (!version) return raw;
+    if (!version) return isSafeBackdropUrl(raw) ? raw : '';
     const cached = loadCachedBackdrop(roomId);
-    return cached?.version === version ? cached.dataUrl : '';
+    return cached?.version === version && isSafeBackdropUrl(cached.dataUrl)
+      ? cached.dataUrl
+      : '';
   });
 
   useEffect(() => {
     const raw = settings.backdropImageUrl;
     const version = extractCloudBackdropVersion(raw);
     if (!version) {
-      setResolvedBackdropUrl(raw || '');
+      setResolvedBackdropUrl(isSafeBackdropUrl(raw) ? raw : '');
       return;
     }
     const cached = loadCachedBackdrop(roomId);
-    if (cached?.version === version) {
+    if (cached?.version === version && isSafeBackdropUrl(cached.dataUrl)) {
       setResolvedBackdropUrl(cached.dataUrl);
       return;
     }
     let cancelled = false;
     fetchCloudBackdrop(roomId).then((dataUrl) => {
-      if (cancelled || !dataUrl) return;
+      if (cancelled || !dataUrl || !isSafeBackdropUrl(dataUrl)) return;
       saveCachedBackdrop(roomId, version, dataUrl);
       setResolvedBackdropUrl(dataUrl);
     });
@@ -496,6 +500,7 @@ export default function App() {
   const duplicateSession = useCallback(
     (sessionId: string) => {
       if (!authUserRef.current || !isAdminRef.current) return;
+      if (latestStateRef.current.sessions.length >= MAX_SCHEDULED_SESSIONS) return;
       const source = sessions.find((s) => s.id === sessionId);
       if (!source) return;
       const copy: ServiceSession = {
@@ -504,10 +509,13 @@ export default function App() {
         name: `${source.name} (副本)`,
       };
       setEditorSessionId(copy.id);
-      commitState((prev) => ({
-        ...prev,
-        sessions: [...prev.sessions, copy],
-      }));
+      commitState((prev) => {
+        if (prev.sessions.length >= MAX_SCHEDULED_SESSIONS) return prev;
+        return {
+          ...prev,
+          sessions: [...prev.sessions, copy],
+        };
+      });
     },
     [commitState, sessions]
   );
@@ -2163,7 +2171,9 @@ export default function App() {
             onGenerateMonthSessions={generateMonthSessions}
             onImportState={(next) => {
               if (!authUserRef.current || !isAdminRef.current) return;
-              commitState(() => next);
+              const sanitized = sanitizeImportedAppState(next);
+              if (!sanitized) return;
+              commitState(() => sanitized);
             }}
             onImportParsedColumns={importParsedColumns}
             theme={theme}

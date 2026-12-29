@@ -25,6 +25,32 @@ const OWNER_ADMIN_EMAIL = 'chinarenzhian@gmail.com';
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const VALID_UID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+const PARSE_RATE_WINDOW_MS = 60_000;
+const PARSE_RATE_MAX_REQUESTS = 10;
+const GEMINI_TIMEOUT_MS = 60_000;
+
+const parseRateBuckets = new Map<string, number[]>();
+
+function checkParseRateLimit(uid: string): boolean {
+  const now = Date.now();
+  const cutoff = now - PARSE_RATE_WINDOW_MS;
+  const history = (parseRateBuckets.get(uid) ?? []).filter((ts) => ts > cutoff);
+  if (history.length >= PARSE_RATE_MAX_REQUESTS) {
+    parseRateBuckets.set(uid, history);
+    return false;
+  }
+  history.push(now);
+  parseRateBuckets.set(uid, history);
+  // Periodically prune stale buckets to keep memory bounded
+  if (parseRateBuckets.size > 200) {
+    for (const [key, timestamps] of parseRateBuckets.entries()) {
+      const alive = timestamps.filter((ts) => ts > cutoff);
+      if (alive.length === 0) parseRateBuckets.delete(key);
+      else parseRateBuckets.set(key, alive);
+    }
+  }
+  return true;
+}
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -345,6 +371,14 @@ async function startServer() {
   const app = express();
   app.disable('x-powered-by');
 
+  // Baseline security headers (omitting X-Frame-Options so preview embedding works)
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+
   app.post(
     '/api/parse-roster-image',
     express.json({limit: '8mb'}),
@@ -352,6 +386,11 @@ async function startServer() {
       const admin = await verifyAdminRequest(req);
       if (!admin) {
         res.status(401).json({error: '管理员登录状态已过期或无权限，请重新登录后再试'});
+        return;
+      }
+
+      if (!checkParseRateLimit(admin.uid)) {
+        res.status(429).json({error: '操作过于频繁，请等待一分钟后再上传识别'});
         return;
       }
 
@@ -375,8 +414,9 @@ async function startServer() {
         return;
       }
 
-      const decodedBytes = Math.floor((rawBase64.length * 3) / 4);
-      if (decodedBytes > MAX_IMAGE_BYTES) {
+      const padding = rawBase64.endsWith('==') ? 2 : rawBase64.endsWith('=') ? 1 : 0;
+      const decodedBytes = Math.floor((rawBase64.length * 3) / 4) - padding;
+      if (decodedBytes <= 0 || decodedBytes > MAX_IMAGE_BYTES) {
         res.status(413).json({error: '图片体积过大，请上传小于 6MB 的图片'});
         return;
       }
@@ -419,7 +459,15 @@ async function startServer() {
       res.on('close', cleanup);
 
       try {
-        const jsonText = await callGeminiWithRetry(mimeType, rawBase64);
+        let timeoutId: ReturnType<typeof setTimeout> | null = null;
+        const jsonText = await Promise.race([
+          callGeminiWithRetry(mimeType, rawBase64),
+          new Promise<never>((_resolve, reject) => {
+            timeoutId = setTimeout(() => reject(new Error('UPSTREAM_TIMEOUT')), GEMINI_TIMEOUT_MS);
+          }),
+        ]).finally(() => {
+          if (timeoutId) clearTimeout(timeoutId);
+        });
         if (res.writableEnded || res.destroyed) return;
         if (!jsonText) {
           sendError(502, '未能从图片中识别出表格内容，请确保图片清晰完整');
@@ -447,6 +495,10 @@ async function startServer() {
         }
         if (/429|RESOURCE_EXHAUSTED/i.test(msg)) {
           sendError(429, '识别请求过于频繁或额度已满，请稍后再试');
+          return;
+        }
+        if (msg === 'UPSTREAM_TIMEOUT') {
+          sendError(504, '识别超时，请裁剪至单周或单月清晰表格后重试');
           return;
         }
         if (err instanceof SyntaxError) {

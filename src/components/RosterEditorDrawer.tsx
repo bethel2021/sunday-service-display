@@ -1,4 +1,4 @@
-import React, {useRef, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import type {User} from 'firebase/auth';
 import {
   ArrowDown,
@@ -38,7 +38,12 @@ import {
   formatAuthErrorMessage,
   grantAdminAccess,
 } from '../firebase';
-import {createId, exportSessionAsCsv, exportStateAsJson} from '../utils/storage';
+import {
+  createId,
+  exportSessionAsCsv,
+  exportStateAsJson,
+  sanitizeImportedAppState,
+} from '../utils/storage';
 import type {ParsedRosterColumn} from '../data/presets';
 import {RosterImageImportModal} from './RosterImageImportModal';
 
@@ -155,6 +160,15 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
   const [keepStaffOnGenerate, setKeepStaffOnGenerate] = useState(true);
   const [showImageImport, setShowImageImport] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   if (!open) return null;
 
@@ -180,7 +194,13 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
 
   const showToast = (msg: string) => {
     setFeedback(msg);
-    setTimeout(() => setFeedback(null), 2600);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setFeedback(null);
+      toastTimerRef.current = null;
+    }, 2600);
   };
 
   const mutateGroups = (fn: (groups: MinistryGroup[]) => MinistryGroup[]) => {
@@ -300,12 +320,13 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(String(reader.result)) as AppState;
-        if (!parsed.sessions || !Array.isArray(parsed.sessions) || parsed.sessions.length === 0) {
-          showToast('文件格式无效，缺少场次数据');
+        const parsed = JSON.parse(String(reader.result));
+        const sanitized = sanitizeImportedAppState(parsed);
+        if (!sanitized) {
+          showToast('文件格式无效，缺少有效场次数据');
           return;
         }
-        onImportState(parsed);
+        onImportState(sanitized);
         showToast('已成功导入服事数据');
       } catch {
         showToast('无法解析 JSON 文件');

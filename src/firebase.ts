@@ -27,7 +27,7 @@ import {
   MAX_BACKDROP_DATA_URL_LENGTH,
   parseImageDataUrlMime,
 } from './utils/image';
-import {normalizeSessionGroups, saveCachedBackdrop} from './utils/storage';
+import {sanitizeImportedAppState, saveCachedBackdrop} from './utils/storage';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -372,23 +372,26 @@ export function subscribeCloudRoster(
       const normalizedBackdrop = rawBackdrop.startsWith('/src/assets/')
         ? `.${rawBackdrop}`
         : rawBackdrop;
-      const normalizedSessions = data.sessions.map(normalizeSessionGroups);
-      const activeExists = normalizedSessions.some((s) => s.id === data.activeSessionId);
-      onData({
-        state: {
-          profile: data.profile,
-          sessions: normalizedSessions,
-          activeSessionId: activeExists ? data.activeSessionId : normalizedSessions[0].id,
-          settings: {
-            ...data.settings,
-            backdropImageUrl: normalizedBackdrop,
-            autoSwitchByDate:
-              typeof data.settings?.autoSwitchByDate === 'boolean'
-                ? data.settings.autoSwitchByDate
-                : true,
-          },
-          updatedAt: updatedAtMs,
+      const sanitized = sanitizeImportedAppState({
+        profile: data.profile,
+        sessions: data.sessions,
+        activeSessionId: data.activeSessionId,
+        settings: {
+          ...(data.settings && typeof data.settings === 'object' ? data.settings : {}),
+          backdropImageUrl: normalizedBackdrop,
+          autoSwitchByDate:
+            typeof data.settings?.autoSwitchByDate === 'boolean'
+              ? data.settings.autoSwitchByDate
+              : true,
         },
+        updatedAt: updatedAtMs,
+      });
+      if (!sanitized) {
+        onData(null);
+        return;
+      }
+      onData({
+        state: sanitized,
         updatedByName: typeof data.updatedByName === 'string' ? data.updatedByName : '',
         updatedAtMs,
       });
@@ -406,7 +409,11 @@ export async function fetchCloudBackdrop(roomId: string): Promise<string | null>
     const snap = await getDoc(doc(db, 'rosters', roomId, 'assets', 'backdrop'));
     if (!snap.exists()) return null;
     const data = snap.data();
-    if (typeof data?.dataUrl === 'string' && parseImageDataUrlMime(data.dataUrl)) {
+    if (
+      typeof data?.dataUrl === 'string' &&
+      data.dataUrl.length <= MAX_BACKDROP_DATA_URL_LENGTH &&
+      parseImageDataUrlMime(data.dataUrl)
+    ) {
       return data.dataUrl;
     }
     return null;
