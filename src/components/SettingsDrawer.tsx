@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import {ACCENT_SWATCHES, DEFAULT_SETTINGS, SANCTUARY_BACKDROP_URL, THEME_LIST} from '../data/defaults';
+import {CLOUD_BACKDROP_PREFIX, compressBackdropImage} from '../utils/image';
 import {
   CardCorner,
   CardSurfaceStyle,
@@ -46,6 +47,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   accent,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('style');
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   if (!open) return null;
@@ -53,19 +56,23 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const panelBg = theme.isDark ? '#121A2A' : '#FFFFFF';
   const subtleBg = theme.isDark ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.04)';
 
-  const handleImageUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
+    event.target.value = '';
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        onUpdate({
-          backdropImageUrl: reader.result,
-          useBackdropImage: true,
-        });
-      }
-    };
-    reader.readAsDataURL(file);
+    setUploadingImage(true);
+    setUploadError(null);
+    try {
+      const compressed = await compressBackdropImage(file);
+      onUpdate({
+        backdropImageUrl: compressed.dataUrl,
+        useBackdropImage: true,
+      });
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : '图片处理失败，请重试');
+    } finally {
+      setUploadingImage(false);
+    }
   };
 
   const ToggleRow: React.FC<{
@@ -333,17 +340,21 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       />
                       <button
                         type="button"
+                        disabled={uploadingImage}
                         onClick={() => fileInputRef.current?.click()}
-                        className="flex-1 py-2 px-3 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="flex-1 py-2 px-3 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
                         style={{backgroundColor: subtleBg, color: theme.textPrimary, border: `1px solid ${theme.border}`}}
                       >
                         <Upload className="w-3.5 h-3.5" />
-                        <span>上传教堂图片</span>
+                        <span>{uploadingImage ? '正在压缩…' : '上传教堂图片'}</span>
                       </button>
                       {settings.backdropImageUrl !== SANCTUARY_BACKDROP_URL && (
                         <button
                           type="button"
-                          onClick={() => onUpdate({backdropImageUrl: SANCTUARY_BACKDROP_URL})}
+                          onClick={() => {
+                            setUploadError(null);
+                            onUpdate({backdropImageUrl: SANCTUARY_BACKDROP_URL});
+                          }}
                           className="py-2 px-3 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
                           style={{backgroundColor: subtleBg, color: theme.textSecondary, border: `1px solid ${theme.border}`}}
                         >
@@ -352,6 +363,19 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                         </button>
                       )}
                     </div>
+                    {uploadError ? (
+                      <p className="text-[11px] leading-relaxed" style={{color: theme.statusNeeded}}>
+                        {uploadError}
+                      </p>
+                    ) : settings.backdropImageUrl?.startsWith('data:') ? (
+                      <p className="text-[11px] leading-relaxed" style={{color: accent}}>
+                        已自动压缩就绪（待同步），请前往「名单管理」点击「立即同步」推送至其他终端。
+                      </p>
+                    ) : settings.backdropImageUrl?.startsWith(CLOUD_BACKDROP_PREFIX) ? (
+                      <p className="text-[11px] leading-relaxed" style={{color: theme.textMuted}}>
+                        当前使用已同步的云端自定义背景图。
+                      </p>
+                    ) : null}
                   </div>
                 )}
               </section>

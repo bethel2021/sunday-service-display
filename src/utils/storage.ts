@@ -132,6 +132,43 @@ export function saveAppState(state: AppState): void {
   }
 }
 
+const BACKDROP_CACHE_KEY_PREFIX = 'sunday_ministry_backdrop_v1_';
+
+export function loadCachedBackdrop(
+  roomId: string
+): {version: string; dataUrl: string} | null {
+  try {
+    const raw = localStorage.getItem(`${BACKDROP_CACHE_KEY_PREFIX}${roomId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {version?: unknown; dataUrl?: unknown};
+    if (
+      typeof parsed.version === 'string' &&
+      typeof parsed.dataUrl === 'string' &&
+      parsed.dataUrl.startsWith('data:image/')
+    ) {
+      return {version: parsed.version, dataUrl: parsed.dataUrl};
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedBackdrop(
+  roomId: string,
+  version: string,
+  dataUrl: string
+): void {
+  try {
+    localStorage.setItem(
+      `${BACKDROP_CACHE_KEY_PREFIX}${roomId}`,
+      JSON.stringify({version, dataUrl})
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
 export function exportStateAsJson(state: AppState): void {
   const blob = new Blob([JSON.stringify(state, null, 2)], {type: 'application/json;charset=utf-8'});
   const url = URL.createObjectURL(blob);

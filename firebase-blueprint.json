@@ -79,6 +79,42 @@
         "addedAt",
         "addedByUid"
       ]
+    },
+    "BackdropAsset": {
+      "title": "BackdropAsset",
+      "description": "Compressed custom backdrop image stored separately from the main roster document so frequent roster edits stay compact and fast.",
+      "type": "object",
+      "properties": {
+        "dataUrl": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 400000,
+          "pattern": "^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$",
+          "description": "Compressed base64 image data URL bounded safely below Firestore document limits."
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/jpeg", "image/png", "image/webp"],
+          "description": "Verified MIME type of the stored backdrop image."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the backdrop image was last uploaded."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the verified admin who uploaded this image."
+        }
+      },
+      "required": [
+        "dataUrl",
+        "mimeType",
+        "updatedAt",
+        "updatedByUid"
+      ]
     }
   },
   "firestore": {
@@ -87,6 +123,12 @@
         "$ref": "#/entities/RosterBoard"
       },
       "description": "Publicly readable single-document Sunday ministry display boards (default doc id: 'main'). Only verified admins can write updates."
+    },
+    "/rosters/{rosterId}/assets/{assetId}": {
+      "schema": {
+        "$ref": "#/entities/BackdropAsset"
+      },
+      "description": "Publicly readable custom backdrop image asset (fixed doc id: 'backdrop') referenced by rosters/{rosterId}.settings.backdropImageUrl. Only verified admins can write or delete."
     },
     "/admins/{userId}": {
       "schema": {

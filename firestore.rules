@@ -74,7 +74,10 @@ service cloud.firestore {
         && (settings.customAccent == null || (settings.customAccent is string && settings.customAccent.size() <= 32))
         && settings.useBackdropImage is bool
         && settings.backdropImageUrl is string && settings.backdropImageUrl.size() <= 512
-        && settings.backdropImageUrl.matches('^(\\.?/|https?://).*')
+        && (
+          settings.backdropImageUrl.matches('^(\\.?/|https?://).*') ||
+          settings.backdropImageUrl.matches('^cloud://backdrop\\?v=[0-9]+$')
+        )
         && !settings.backdropImageUrl.matches('^data:.*')
         && settings.backdropOpacity is number && settings.backdropOpacity >= 0 && settings.backdropOpacity <= 0.6
         && settings.layoutMode is string && settings.layoutMode in ['grid', 'list', 'spotlight']
@@ -149,6 +152,45 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       allow delete: if false;
+    }
+
+    function isValidBackdropAsset(data) {
+      return data.keys().hasAll(['dataUrl', 'mimeType', 'updatedAt', 'updatedByUid'])
+        && data.keys().hasOnly(['dataUrl', 'mimeType', 'updatedAt', 'updatedByUid'])
+        && data.dataUrl is string && data.dataUrl.size() >= 32 && data.dataUrl.size() <= 400000
+        && data.dataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        && data.mimeType is string && data.mimeType in ['image/jpeg', 'image/png', 'image/webp']
+        && data.updatedAt is timestamp
+        && data.updatedByUid is string && data.updatedByUid == request.auth.uid;
+    }
+
+    // Compressed custom backdrop image stored separately from main roster doc
+    match /rosters/{rosterId}/assets/{assetId} {
+      allow get: if isValidId(rosterId) && isValidId(assetId) && assetId == 'backdrop';
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidId(rosterId)
+        && isValidId(assetId)
+        && assetId == 'backdrop'
+        && isValidBackdropAsset(incoming())
+        && isAdmin()
+        && existsAfter(/databases/$(database)/documents/rosters/$(rosterId))
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidBackdropAsset(incoming())
+        && isSignedIn()
+        && isValidId(rosterId)
+        && isValidId(assetId)
+        && assetId == 'backdrop'
+        && isAdmin()
+        && existsAfter(/databases/$(database)/documents/rosters/$(rosterId))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'dataUrl', 'mimeType', 'updatedAt', 'updatedByUid'
+        ])
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(rosterId) && isValidId(assetId) && assetId == 'backdrop';
     }
 
     // Authorized editor records (no email/PII stored; managed exclusively by unique owner account)

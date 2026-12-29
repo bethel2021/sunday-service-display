@@ -15,12 +15,19 @@ import {
   onSnapshot,
   serverTimestamp,
   setDoc,
+  writeBatch,
   type Timestamp,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import {SANCTUARY_BACKDROP_URL} from './data/defaults';
 import {AppState} from './types/roster';
-import {normalizeSessionGroups} from './utils/storage';
+import {
+  CLOUD_BACKDROP_REGEX,
+  makeCloudBackdropMarker,
+  MAX_BACKDROP_DATA_URL_LENGTH,
+  parseImageDataUrlMime,
+} from './utils/image';
+import {normalizeSessionGroups, saveCachedBackdrop} from './utils/storage';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -237,7 +244,8 @@ function clampNumber(val: unknown, min: number, max: number, fallback: number): 
 export function sanitizeStateForCloud(state: AppState, user: User) {
   const rawBackdrop = state.settings.backdropImageUrl || SANCTUARY_BACKDROP_URL;
   const isSafeBackdrop =
-    /^(\.?\/|https?:\/\/)/.test(rawBackdrop) && !rawBackdrop.startsWith('data:');
+    (CLOUD_BACKDROP_REGEX.test(rawBackdrop) || /^(\.?\/|https?:\/\/)/.test(rawBackdrop)) &&
+    !rawBackdrop.startsWith('data:');
   const safeBackdropUrl = isSafeBackdrop
     ? clampString(rawBackdrop, 512)
     : SANCTUARY_BACKDROP_URL;
@@ -392,16 +400,71 @@ export function subscribeCloudRoster(
   );
 }
 
+export async function fetchCloudBackdrop(roomId: string): Promise<string | null> {
+  const path = `rosters/${roomId}/assets/backdrop`;
+  try {
+    const snap = await getDoc(doc(db, 'rosters', roomId, 'assets', 'backdrop'));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    if (typeof data?.dataUrl === 'string' && parseImageDataUrlMime(data.dataUrl)) {
+      return data.dataUrl;
+    }
+    return null;
+  } catch (error) {
+    console.error('Backdrop fetch error:', path, error);
+    return null;
+  }
+}
+
 export async function saveCloudRoster(
   roomId: string,
   state: AppState,
   user: User
-): Promise<void> {
+): Promise<string> {
   const path = `rosters/${roomId}`;
   const docRef = doc(db, 'rosters', roomId);
+  const rawBackdrop = state.settings.backdropImageUrl || SANCTUARY_BACKDROP_URL;
+  const isLocalDataImage = rawBackdrop.startsWith('data:');
+
+  if (isLocalDataImage) {
+    const mimeType = parseImageDataUrlMime(rawBackdrop);
+    if (!mimeType || rawBackdrop.length > MAX_BACKDROP_DATA_URL_LENGTH) {
+      throw new Error('自定义背景图格式不受支持或体积超过限制，请重新上传压缩');
+    }
+    const version = String(Date.now());
+    const marker = makeCloudBackdropMarker(version);
+    const payload = sanitizeStateForCloud(
+      {
+        ...state,
+        settings: {
+          ...state.settings,
+          backdropImageUrl: marker,
+        },
+      },
+      user
+    );
+    const assetRef = doc(db, 'rosters', roomId, 'assets', 'backdrop');
+    try {
+      const batch = writeBatch(db);
+      batch.set(docRef, payload);
+      batch.set(assetRef, {
+        dataUrl: rawBackdrop,
+        mimeType,
+        updatedAt: serverTimestamp(),
+        updatedByUid: user.uid,
+      });
+      await batch.commit();
+      saveCachedBackdrop(roomId, version, rawBackdrop);
+      return marker;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `${path} (+ assets/backdrop)`);
+    }
+  }
+
   const payload = sanitizeStateForCloud(state, user);
   try {
     await setDoc(docRef, payload);
+    return payload.settings.backdropImageUrl;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

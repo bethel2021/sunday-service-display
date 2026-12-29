@@ -34,6 +34,7 @@ const SettingsDrawer = lazy(() =>
 import {THEMES} from './data/defaults';
 import {
   checkUserIsAdmin,
+  fetchCloudBackdrop,
   getActiveRoomId,
   isOwnerAdmin,
   saveCloudRoster,
@@ -49,11 +50,14 @@ import {
   DisplaySettings,
   ServiceSession,
 } from './types/roster';
+import {extractCloudBackdropVersion} from './utils/image';
 import {
   createId,
   loadAppState,
+  loadCachedBackdrop,
   loadInitialAppState,
   saveAppState,
+  saveCachedBackdrop,
   STORAGE_KEY,
   SYNC_CHANNEL_NAME,
 } from './utils/storage';
@@ -166,6 +170,37 @@ export default function App() {
   const theme = THEMES[settings.themeId] || THEMES['sanctuary-navy'];
   const accent = settings.customAccent || theme.defaultAccent;
 
+  const [resolvedBackdropUrl, setResolvedBackdropUrl] = useState<string>(() => {
+    const raw = state.settings.backdropImageUrl;
+    const version = extractCloudBackdropVersion(raw);
+    if (!version) return raw;
+    const cached = loadCachedBackdrop(roomId);
+    return cached?.version === version ? cached.dataUrl : '';
+  });
+
+  useEffect(() => {
+    const raw = settings.backdropImageUrl;
+    const version = extractCloudBackdropVersion(raw);
+    if (!version) {
+      setResolvedBackdropUrl(raw || '');
+      return;
+    }
+    const cached = loadCachedBackdrop(roomId);
+    if (cached?.version === version) {
+      setResolvedBackdropUrl(cached.dataUrl);
+      return;
+    }
+    let cancelled = false;
+    fetchCloudBackdrop(roomId).then((dataUrl) => {
+      if (cancelled || !dataUrl) return;
+      saveCachedBackdrop(roomId, version, dataUrl);
+      setResolvedBackdropUrl(dataUrl);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [roomId, settings.backdropImageUrl]);
+
   // Lightweight date rollover watcher (checks once per minute and on tab wake, re-renders only when day changes)
   useEffect(() => {
     const checkDate = () => {
@@ -241,8 +276,28 @@ export default function App() {
     setSyncStatus('saving');
     setSyncError(null);
     try {
-      await saveCloudRoster(roomId, latestStateRef.current, user);
-      latestCloudStateRef.current = latestStateRef.current;
+      const currentSnapshot = latestStateRef.current;
+      const savedBackdropUrl = await saveCloudRoster(roomId, currentSnapshot, user);
+      const syncedState: AppState =
+        savedBackdropUrl !== currentSnapshot.settings.backdropImageUrl
+          ? {
+              ...currentSnapshot,
+              settings: {
+                ...currentSnapshot.settings,
+                backdropImageUrl: savedBackdropUrl,
+              },
+            }
+          : currentSnapshot;
+      latestCloudStateRef.current = syncedState;
+      if (syncedState !== currentSnapshot) {
+        saveAppState(syncedState);
+        setState(syncedState);
+        try {
+          channelRef.current?.postMessage(syncedState);
+        } catch {
+          // Ignore broadcast errors
+        }
+      }
       hasUnsyncedRef.current = false;
       setHasUnsyncedChanges(false);
       saveUnsyncedFlag(false);
@@ -254,7 +309,9 @@ export default function App() {
       setSyncError(
         msg.includes('Quota exceeded')
           ? '今日云端写入配额已达上限，将于明日重置'
-          : '云端同步失败，请检查权限或网络'
+          : msg.includes('背景图')
+            ? msg
+            : '云端同步失败，请检查权限或网络'
       );
       throw err;
     }
@@ -267,25 +324,13 @@ export default function App() {
     saveUnsyncedFlag(false);
     setSyncError(null);
     if (cloud) {
-      setState((prev) => {
-        const keepLocalBackdrop = prev.settings.backdropImageUrl?.startsWith('data:');
-        const restored: AppState = {
-          ...cloud,
-          settings: {
-            ...cloud.settings,
-            backdropImageUrl: keepLocalBackdrop
-              ? prev.settings.backdropImageUrl
-              : cloud.settings.backdropImageUrl,
-          },
-        };
-        saveAppState(restored);
-        try {
-          channelRef.current?.postMessage(restored);
-        } catch {
-          // Ignore broadcast errors
-        }
-        return restored;
-      });
+      saveAppState(cloud);
+      setState(cloud);
+      try {
+        channelRef.current?.postMessage(cloud);
+      } catch {
+        // Ignore broadcast errors
+      }
     }
     setSyncStatus('synced');
   }, []);
@@ -624,26 +669,13 @@ export default function App() {
           return;
         }
 
-        setState((prev) => {
-          // Preserve locally uploaded base64 backdrop if present on this terminal
-          const keepLocalBackdrop = prev.settings.backdropImageUrl?.startsWith('data:');
-          const merged: AppState = {
-            ...payload.state,
-            settings: {
-              ...payload.state.settings,
-              backdropImageUrl: keepLocalBackdrop
-                ? prev.settings.backdropImageUrl
-                : payload.state.settings.backdropImageUrl,
-            },
-          };
-          saveAppState(merged);
-          try {
-            channelRef.current?.postMessage(merged);
-          } catch {
-            // Ignore broadcast errors
-          }
-          return merged;
-        });
+        saveAppState(payload.state);
+        setState(payload.state);
+        try {
+          channelRef.current?.postMessage(payload.state);
+        } catch {
+          // Ignore broadcast errors
+        }
         setEditorSessionId((prevId) =>
           payload.state.sessions.some((s) => s.id === prevId)
             ? prevId
@@ -1209,10 +1241,10 @@ export default function App() {
       onTouchStart={wakeControls}
     >
       {/* Optional sanctuary architectural background photo with measured scrim */}
-      {settings.useBackdropImage && settings.backdropImageUrl && (
+      {settings.useBackdropImage && resolvedBackdropUrl && (
         <div className="absolute inset-0 z-0 pointer-events-none overflow-hidden">
           <img
-            src={settings.backdropImageUrl}
+            src={resolvedBackdropUrl}
             alt="圣殿背景纹理"
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover"
