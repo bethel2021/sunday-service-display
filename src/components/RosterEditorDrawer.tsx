@@ -179,6 +179,23 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
     : allowedMonths[0].monthISO;
   const existingServiceDates = new Set(state.sessions.map((s) => s.serviceDate).filter(Boolean));
   const sessionMonthGroups = groupSessionsByMonth(state.sessions);
+  const activeSessionDate = parseLocalDateISO(activeSession.serviceDate);
+  const activeMonthKey = activeSessionDate
+    ? `${activeSessionDate.getFullYear()}-${String(activeSessionDate.getMonth() + 1).padStart(2, '0')}`
+    : 'unscheduled';
+  const activeMonthGroup =
+    sessionMonthGroups.find((mg) => mg.monthKey === activeMonthKey) || sessionMonthGroups[0];
+
+  const handleSelectMonth = (monthKey: string) => {
+    const targetGroup = sessionMonthGroups.find((mg) => mg.monthKey === monthKey);
+    if (!targetGroup || targetGroup.sessions.length === 0) return;
+    if (targetGroup.sessions.some((s) => s.id === activeSession.id)) return;
+    const preferred =
+      targetGroup.sessions.find((s) => s.id === autoSwitchSessionId) ||
+      targetGroup.sessions[0];
+    onSelectSession(preferred.id);
+    setExpandedGroupId(preferred.groups[0]?.id || '');
+  };
 
   const panelBg = theme.isDark ? '#121A2A' : '#FFFFFF';
   const subtleBg = theme.isDark ? 'rgba(255,255,255,0.045)' : 'rgba(15,23,42,0.04)';
@@ -646,6 +663,114 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
           </div>
         )}
 
+        {/* Prominent Year-Month & Sunday selector pinned above tabs */}
+        {canEdit && sessionMonthGroups.length > 0 && (
+          <div
+            className="shrink-0 px-5 sm:px-6 py-3 space-y-2"
+            style={{
+              backgroundColor: theme.isDark
+                ? 'rgba(255,255,255,0.03)'
+                : 'rgba(15,23,42,0.025)',
+              borderBottom: `1px solid ${theme.border}`,
+            }}
+          >
+            <div
+              className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
+              role="tablist"
+              aria-label="年份月份选择"
+            >
+              {sessionMonthGroups.map((mg) => {
+                const isSelectedMonth = mg.monthKey === activeMonthGroup?.monthKey;
+                const hasAutoCurrent =
+                  state.settings.autoSwitchByDate !== false &&
+                  mg.sessions.some((s) => s.id === autoSwitchSessionId);
+                return (
+                  <button
+                    key={mg.monthKey}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelectedMonth}
+                    onClick={() => handleSelectMonth(mg.monthKey)}
+                    className="px-3.5 py-2 rounded-lg text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-2 transition-colors"
+                    style={{
+                      backgroundColor: isSelectedMonth ? accent : panelBg,
+                      color: isSelectedMonth ? theme.accentTextOnFill : theme.textPrimary,
+                      border: `1px solid ${isSelectedMonth ? accent : theme.border}`,
+                    }}
+                  >
+                    {hasAutoCurrent && (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{
+                          backgroundColor: isSelectedMonth ? theme.accentTextOnFill : accent,
+                        }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="tabular-nums">{mg.label}</span>
+                    <span
+                      className="text-[11px] font-normal tabular-nums"
+                      style={{
+                        color: isSelectedMonth ? theme.accentTextOnFill : theme.textMuted,
+                        opacity: isSelectedMonth ? 0.85 : 1,
+                      }}
+                    >
+                      {mg.sessions.length}周
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeMonthGroup && (
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                <span
+                  className="text-[11px] shrink-0 mr-1"
+                  style={{color: theme.textMuted}}
+                >
+                  场次
+                </span>
+                {activeMonthGroup.sessions.map((s) => {
+                  const active = s.id === activeSession.id;
+                  const isAutoCurrent =
+                    state.settings.autoSwitchByDate !== false &&
+                    s.id === autoSwitchSessionId;
+                  const status = getSessionScheduleStatus(s, autoSwitchSessionId, todayDate);
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectSession(s.id);
+                        setExpandedGroupId(s.groups[0]?.id || '');
+                      }}
+                      className="px-2.5 py-1 text-xs rounded-md whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 transition-colors tabular-nums"
+                      style={{
+                        backgroundColor: active
+                          ? `color-mix(in srgb, ${accent} 16%, transparent)`
+                          : 'transparent',
+                        color: active ? (theme.isDark ? accent : theme.textPrimary) : theme.textSecondary,
+                        border: `1px solid ${active ? accent : theme.border}`,
+                        fontWeight: active ? 600 : 400,
+                      }}
+                      title={`${s.name}（${status.label}）`}
+                    >
+                      {isAutoCurrent && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{backgroundColor: accent}}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>{formatCompactChipLabel(s)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Tabs */}
         <div
           className="shrink-0 px-6 pt-3 pb-3 flex gap-1"
@@ -928,57 +1053,8 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                 )}
               </div>
 
-              {/* Active session selector grouped by natural calendar month */}
+              {/* Active Sunday details & search */}
               <div className="space-y-3">
-                <div className="space-y-2">
-                  {sessionMonthGroups.map((mg) => (
-                    <div key={mg.monthKey} className="flex items-start gap-2">
-                      <span
-                        className="text-[11px] font-medium tabular-nums shrink-0 w-[68px] pt-1.5"
-                        style={{color: theme.textMuted}}
-                      >
-                        {mg.label}
-                      </span>
-                      <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
-                        {mg.sessions.map((s) => {
-                          const active = s.id === activeSession.id;
-                          const isAutoCurrent =
-                            state.settings.autoSwitchByDate !== false &&
-                            s.id === autoSwitchSessionId;
-                          const status = getSessionScheduleStatus(s, autoSwitchSessionId, todayDate);
-                          return (
-                            <button
-                              key={s.id}
-                              type="button"
-                              onClick={() => {
-                                onSelectSession(s.id);
-                                setExpandedGroupId(s.groups[0]?.id || '');
-                              }}
-                              className="px-2.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 transition-colors"
-                              style={{
-                                backgroundColor: active ? accent : subtleBg,
-                                color: active ? theme.accentTextOnFill : theme.textSecondary,
-                              }}
-                              title={`${s.name}（${status.label}）`}
-                            >
-                              {isAutoCurrent && (
-                                <span
-                                  className="w-1.5 h-1.5 rounded-full shrink-0"
-                                  style={{
-                                    backgroundColor: active ? theme.accentTextOnFill : accent,
-                                  }}
-                                  aria-hidden="true"
-                                />
-                              )}
-                              <span className="tabular-nums">{formatCompactChipLabel(s)}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
                 {/* Quick schedule date & sermon fields for currently selected Sunday */}
                 <div
                   className="rounded-lg p-2.5 space-y-2"
@@ -1492,23 +1568,6 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                   </div>
                   <div>
                     <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
-                      证道题目
-                    </label>
-                    <input
-                      type="text"
-                      value={activeSession.sermonTitle || ''}
-                      onChange={(e) =>
-                        onUpdateSession(activeSession.id, (s) => ({
-                          ...s,
-                          sermonTitle: e.target.value,
-                        }))
-                      }
-                      className="w-full px-3 py-2 text-sm rounded-md outline-none"
-                      style={inputStyle}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
                       讲员
                     </label>
                     <input
@@ -1518,6 +1577,23 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                         onUpdateSession(activeSession.id, (s) => ({
                           ...s,
                           speaker: e.target.value,
+                        }))
+                      }
+                      className="w-full px-3 py-2 text-sm rounded-md outline-none"
+                      style={inputStyle}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs mb-1" style={{color: theme.textMuted}}>
+                      证道题目
+                    </label>
+                    <input
+                      type="text"
+                      value={activeSession.sermonTitle || ''}
+                      onChange={(e) =>
+                        onUpdateSession(activeSession.id, (s) => ({
+                          ...s,
+                          sermonTitle: e.target.value,
                         }))
                       }
                       className="w-full px-3 py-2 text-sm rounded-md outline-none"
