@@ -11,6 +11,7 @@ import {
   Copy,
   Download,
   FileSpreadsheet,
+  ImageUp,
   Lock,
   LogIn,
   LogOut,
@@ -38,6 +39,8 @@ import {
   grantAdminAccess,
 } from '../firebase';
 import {createId, exportSessionAsCsv, exportStateAsJson} from '../utils/storage';
+import type {ParsedRosterColumn} from '../data/presets';
+import {RosterImageImportModal} from './RosterImageImportModal';
 
 import {
   AUTO_SWITCH_LEAD_DAYS,
@@ -71,6 +74,12 @@ interface RosterEditorDrawerProps {
     keepStaffNames: boolean
   ) => {created: number; skipped: number; capped: boolean; notAllowed?: boolean};
   onImportState: (nextState: AppState) => void;
+  onImportParsedColumns: (
+    columns: ParsedRosterColumn[],
+    mode: 'by-date' | 'replace-current',
+    targetSessionId: string,
+    meta?: {churchName?: string; scripture?: string; scriptureRef?: string}
+  ) => {created: number; updated: number; capped: boolean};
   theme: ThemePalette;
   accent: string;
   roomId: string;
@@ -107,6 +116,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
   onUpdateSettings,
   onGenerateMonthSessions,
   onImportState,
+  onImportParsedColumns,
   theme,
   accent,
   roomId,
@@ -143,6 +153,7 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
     getDefaultTargetMonthISO(state.sessions, parseLocalDateISO(nowDateKey) || new Date())
   );
   const [keepStaffOnGenerate, setKeepStaffOnGenerate] = useState(true);
+  const [showImageImport, setShowImageImport] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
 
   if (!open) return null;
@@ -734,11 +745,24 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
                       主日前 {AUTO_SWITCH_LEAD_DAYS} 天自动切换
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setShowImageImport(true)}
+                      className="px-2.5 py-1 rounded text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                      style={{
+                        backgroundColor: 'transparent',
+                        color: accent,
+                        border: `1px solid ${accent}`,
+                      }}
+                    >
+                      <ImageUp className="w-3.5 h-3.5" />
+                      <span>上传排班表图片</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => setShowMonthPlanner((v) => !v)}
-                      className="px-2.5 py-1 rounded text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors"
+                      className="px-2.5 py-1 rounded text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
                       style={{
                         backgroundColor: showMonthPlanner ? accent : 'transparent',
                         color: showMonthPlanner ? theme.accentTextOnFill : theme.textSecondary,
@@ -1855,6 +1879,27 @@ export const RosterEditorDrawer: React.FC<RosterEditorDrawerProps> = ({
           )}
         </div>
       </aside>
+
+      <RosterImageImportModal
+        open={showImageImport}
+        onClose={() => setShowImageImport(false)}
+        authUser={authUser}
+        activeSession={activeSession}
+        theme={theme}
+        accent={accent}
+        onImportColumns={(columns, mode, meta) => {
+          const result = onImportParsedColumns(columns, mode, activeSession.id, meta);
+          if (result.created > 0 || result.updated > 0) {
+            const parts: string[] = [];
+            if (result.created > 0) parts.push(`新增 ${result.created} 个主日`);
+            if (result.updated > 0) parts.push(`更新 ${result.updated} 个主日`);
+            if (result.capped) parts.push('部分因超过 12 个上限未新增');
+            showToast(`已导入：${parts.join('，')}（请点击「立即同步」上屏）`);
+          } else if (result.capped) {
+            showToast('场次已达 12 个上限，请先删除过期主日后再导入');
+          }
+        }}
+      />
     </div>
   );
 };

@@ -8,6 +8,16 @@ interface BroadcastListProps {
   settings: DisplaySettings;
 }
 
+interface BroadcastListHeaderProps extends BroadcastListProps {
+  groupTabs?: {
+    groups: MinistryGroup[];
+    activeIndex: number;
+    onSelect: (index: number) => void;
+    progressRef?: React.RefObject<HTMLSpanElement | null>;
+    showProgress?: boolean;
+  };
+}
+
 interface BroadcastListViewProps extends BroadcastListProps {
   hideHeader?: boolean;
 }
@@ -62,11 +72,12 @@ function useListMetrics(groups: MinistryGroup[], settings: DisplaySettings) {
 }
 
 /** Pinned category titles & table column headers rendered above the scroll viewport */
-export const BroadcastListHeader: React.FC<BroadcastListProps> = ({
+export const BroadcastListHeader: React.FC<BroadcastListHeaderProps> = ({
   groups,
   theme,
   accent,
   settings,
+  groupTabs,
 }) => {
   const {titleFontClass, scale, gridClass, headFontSize, colWidths} = useListMetrics(
     groups,
@@ -87,46 +98,107 @@ export const BroadcastListHeader: React.FC<BroadcastListProps> = ({
         <div className={gridClass}>
           {groups.map((group, groupIdx) => (
             <div key={group.id} className="w-full min-w-0">
-              {/* Category header */}
-              <div
-                className="flex items-baseline justify-between gap-2 pb-1.5 mb-0 whitespace-nowrap"
-                style={{borderBottom: `1px solid ${accent}`}}
-              >
-                <div className="flex items-baseline gap-2 min-w-0">
-                  <span
-                    className="tabular-nums font-medium shrink-0"
-                    style={{
-                      color: accent,
-                      fontSize: `clamp(${(0.78 * scale).toFixed(2)}rem, ${(1.1 * scale).toFixed(2)}vw, ${(1.15 * scale).toFixed(2)}rem)`,
-                    }}
-                  >
-                    {String(groupIdx + 1).padStart(2, '0')}.
-                  </span>
-                  <h2
-                    className={`${titleFontClass} font-bold tracking-wide whitespace-nowrap truncate`}
-                    style={{
-                      color: theme.textPrimary,
-                      fontSize: `clamp(${(0.9 * scale).toFixed(2)}rem, ${(1.55 * scale).toFixed(2)}vw, ${(1.7 * scale).toFixed(2)}rem)`,
-                    }}
-                  >
-                    {group.name}
-                  </h2>
-                  {settings.showGroupSubtitle && group.subtitle && (
-                    <span
-                      className="hidden xl:inline ml-1 whitespace-nowrap truncate"
-                      style={{color: theme.textMuted, fontSize: headFontSize}}
-                    >
-                      {group.subtitle}
-                    </span>
-                  )}
-                </div>
-                <span
-                  className="hidden sm:inline tabular-nums shrink-0 whitespace-nowrap"
-                  style={{color: theme.textMuted, fontSize: headFontSize}}
+              {/* Category header (or compact interactive tabs on portrait phone rotation) */}
+              {groupTabs ? (
+                <div
+                  className="flex items-stretch gap-3 overflow-x-auto no-scrollbar whitespace-nowrap"
+                  style={{borderBottom: `1px solid ${theme.border}`}}
+                  role="tablist"
+                  aria-label="事工组别切换"
                 >
-                  共 {group.roles.length} 项岗位
-                </span>
-              </div>
+                  {groupTabs.groups.map((tabGroup, idx) => {
+                    const isActive = idx === groupTabs.activeIndex;
+                    return (
+                      <button
+                        key={tabGroup.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => groupTabs.onSelect(idx)}
+                        className="relative flex-1 min-w-0 pb-1.5 pt-0.5 flex items-baseline justify-center gap-1.5 cursor-pointer transition-opacity duration-300 whitespace-nowrap"
+                        style={{opacity: isActive ? 1 : 0.52}}
+                      >
+                        <span
+                          className="tabular-nums font-medium shrink-0 transition-colors duration-300"
+                          style={{
+                            color: isActive ? accent : theme.textMuted,
+                            fontSize: `clamp(${(0.76 * scale).toFixed(2)}rem, ${(1.0 * scale).toFixed(2)}vw, ${(1.05 * scale).toFixed(2)}rem)`,
+                          }}
+                        >
+                          {String(idx + 1).padStart(2, '0')}.
+                        </span>
+                        <span
+                          className={`${titleFontClass} font-bold tracking-wide whitespace-nowrap truncate transition-colors duration-300`}
+                          style={{
+                            color: isActive ? theme.textPrimary : theme.textSecondary,
+                            fontSize: `clamp(${(0.95 * scale).toFixed(2)}rem, ${(1.45 * scale).toFixed(2)}vw, ${(1.35 * scale).toFixed(2)}rem)`,
+                          }}
+                        >
+                          {tabGroup.name}
+                        </span>
+                        {isActive && (
+                          <span
+                            className="absolute left-0 right-0 bottom-0 h-[2px] rounded-full overflow-hidden"
+                            style={{backgroundColor: theme.border}}
+                            aria-hidden="true"
+                          >
+                            <span
+                              ref={groupTabs.progressRef}
+                              className="block h-full w-full"
+                              style={{
+                                backgroundColor: accent,
+                                transformOrigin: 'left center',
+                                transform: groupTabs.showProgress ? 'scaleX(0)' : 'scaleX(1)',
+                                willChange: 'transform',
+                              }}
+                            />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div
+                  className="flex items-baseline justify-between gap-2 pb-1.5 mb-0 whitespace-nowrap"
+                  style={{borderBottom: `1px solid ${accent}`}}
+                >
+                  <div className="flex items-baseline gap-2 min-w-0">
+                    <span
+                      className="tabular-nums font-medium shrink-0"
+                      style={{
+                        color: accent,
+                        fontSize: `clamp(${(0.78 * scale).toFixed(2)}rem, ${(1.1 * scale).toFixed(2)}vw, ${(1.15 * scale).toFixed(2)}rem)`,
+                      }}
+                    >
+                      {String(groupIdx + 1).padStart(2, '0')}.
+                    </span>
+                    <h2
+                      className={`${titleFontClass} font-bold tracking-wide whitespace-nowrap truncate`}
+                      style={{
+                        color: theme.textPrimary,
+                        fontSize: `clamp(${(0.9 * scale).toFixed(2)}rem, ${(1.55 * scale).toFixed(2)}vw, ${(1.7 * scale).toFixed(2)}rem)`,
+                      }}
+                    >
+                      {group.name}
+                    </h2>
+                    {settings.showGroupSubtitle && group.subtitle && (
+                      <span
+                        className="hidden xl:inline ml-1 whitespace-nowrap truncate"
+                        style={{color: theme.textMuted, fontSize: headFontSize}}
+                      >
+                        {group.subtitle}
+                      </span>
+                    )}
+                  </div>
+                  <span
+                    className="hidden sm:inline tabular-nums shrink-0 whitespace-nowrap"
+                    style={{color: theme.textMuted, fontSize: headFontSize}}
+                  >
+                    共 {group.roles.length} 项岗位
+                  </span>
+                </div>
+              )}
 
               {/* Pinned 3-column header matching table-fixed widths below */}
               <table className="w-full table-fixed border-collapse text-left">

@@ -33,6 +33,11 @@ const SettingsDrawer = lazy(() =>
 );
 import {THEMES} from './data/defaults';
 import {
+  buildGroupsFromParsedRoles,
+  buildSessionFromParsedColumn,
+  type ParsedRosterColumn,
+} from './data/presets';
+import {
   checkUserIsAdmin,
   fetchCloudBackdrop,
   getActiveRoomId,
@@ -128,6 +133,12 @@ export default function App() {
     return window.innerWidth <= 639 && window.innerHeight > window.innerWidth;
   });
   const [rotateHintDismissed, setRotateHintDismissed] = useState(false);
+  const [portraitGroupIdx, setPortraitGroupIdx] = useState(0);
+  const [portraitExitDir, setPortraitExitDir] = useState<'next' | 'prev' | null>(null);
+  const [portraitEnterDir, setPortraitEnterDir] = useState<'next' | 'prev'>('next');
+  const portraitProgressBarRef = useRef<HTMLSpanElement | null>(null);
+  const portraitSwitchTimerRef = useRef<number | null>(null);
+  const isPortraitSwitchingRef = useRef(false);
   const [isIOS] = useState<boolean>(() => {
     if (typeof navigator === 'undefined') return false;
     const ua = navigator.userAgent || '';
@@ -603,6 +614,95 @@ export default function App() {
     [commitState, nowDateKey]
   );
 
+  const importParsedColumns = useCallback(
+    (
+      columns: ParsedRosterColumn[],
+      mode: 'by-date' | 'replace-current',
+      targetSessionId: string,
+      meta?: {churchName?: string; scripture?: string; scriptureRef?: string}
+    ): {created: number; updated: number; capped: boolean} => {
+      if (!authUserRef.current || !isAdminRef.current || columns.length === 0) {
+        return {created: 0, updated: 0, capped: false};
+      }
+
+      const prev = latestStateRef.current;
+      let nextSessions = [...prev.sessions];
+      let created = 0;
+      let updated = 0;
+      let capped = false;
+      let focusSessionId = targetSessionId;
+
+      if (mode === 'replace-current') {
+        const col = columns[0];
+        const targetIdx = nextSessions.findIndex((s) => s.id === targetSessionId);
+        if (targetIdx !== -1) {
+          const existing = nextSessions[targetIdx];
+          const nextGroups = buildGroupsFromParsedRoles(col.roles);
+          nextSessions[targetIdx] = {
+            ...existing,
+            speaker:
+              col.speaker || col.roles.find((r) => r.title === '证道')?.leader || existing.speaker,
+            sermonTitle: col.note ? `备注：${col.note}` : existing.sermonTitle,
+            groups: nextGroups.length > 0 ? nextGroups : existing.groups,
+          };
+          updated = 1;
+          focusSessionId = existing.id;
+        }
+      } else {
+        const template =
+          nextSessions.find((s) => s.id === targetSessionId) || nextSessions[0];
+        for (const col of columns) {
+          const hasIso = /^\d{4}-\d{2}-\d{2}$/.test(col.serviceDate);
+          const matchIdx = hasIso
+            ? nextSessions.findIndex((s) => s.serviceDate === col.serviceDate)
+            : -1;
+          if (matchIdx !== -1) {
+            const existing = nextSessions[matchIdx];
+            const nextGroups = buildGroupsFromParsedRoles(col.roles);
+            nextSessions[matchIdx] = {
+              ...existing,
+              speaker:
+                col.speaker ||
+                col.roles.find((r) => r.title === '证道')?.leader ||
+                existing.speaker,
+              sermonTitle: col.note ? `备注：${col.note}` : existing.sermonTitle,
+              groups: nextGroups.length > 0 ? nextGroups : existing.groups,
+            };
+            updated += 1;
+            focusSessionId = existing.id;
+          } else if (nextSessions.length < MAX_SCHEDULED_SESSIONS && template) {
+            const newSession = buildSessionFromParsedColumn(col, template);
+            nextSessions.push(newSession);
+            created += 1;
+            focusSessionId = newSession.id;
+          } else {
+            capped = true;
+          }
+        }
+        nextSessions = sortSessionsChronologically(nextSessions);
+      }
+
+      if (created > 0 || updated > 0 || meta) {
+        setEditorSessionId(focusSessionId);
+        commitState((curr) => ({
+          ...curr,
+          profile: meta
+            ? {
+                ...curr.profile,
+                ...(meta.churchName ? {name: meta.churchName} : {}),
+                ...(meta.scripture ? {scripture: meta.scripture} : {}),
+                ...(meta.scriptureRef ? {scriptureRef: meta.scriptureRef} : {}),
+              }
+            : curr.profile,
+          sessions: nextSessions,
+        }));
+      }
+
+      return {created, updated, capped};
+    },
+    [commitState]
+  );
+
   // Auth subscription (kept lightweight; testConnection deferred until after initial roster fetch)
   useEffect(() => {
     const unsubAuth = subscribeAuth(async (user) => {
@@ -808,8 +908,233 @@ export default function App() {
     };
   }, [activeSession, settings.layoutMode, settings.gridColumns, settings.fontScale, settings.density, settings.showRoleNotes, settings.showGroupSubtitle, settings.showTicker, settings.showScripture]);
 
-  // Continuous seamless sub-pixel auto-scroll engine
+  const isPortraitSplitCarousel = isPortraitPhone && activeSession.groups.length >= 2;
+  const safePortraitGroupIdx =
+    activeSession.groups.length > 0 ? portraitGroupIdx % activeSession.groups.length : 0;
+  const isPortraitAutoRotating =
+    isPortraitSplitCarousel &&
+    settings.layoutMode !== 'spotlight' &&
+    settings.scrollMode !== 'manual';
+
+  const displayGroups = useMemo(
+    () =>
+      isPortraitSplitCarousel
+        ? [activeSession.groups[safePortraitGroupIdx]]
+        : activeSession.groups,
+    [isPortraitSplitCarousel, activeSession.groups, safePortraitGroupIdx]
+  );
+
+  const setPortraitProgressBar = useCallback((val: number) => {
+    const el = portraitProgressBarRef.current;
+    if (!el) return;
+    const clamped = Math.min(1, Math.max(0, val));
+    el.style.transform = `scaleX(${clamped.toFixed(4)})`;
+  }, []);
+
+  const clearPortraitSwitchTimer = useCallback(() => {
+    if (portraitSwitchTimerRef.current !== null) {
+      window.clearTimeout(portraitSwitchTimerRef.current);
+      portraitSwitchTimerRef.current = null;
+    }
+    isPortraitSwitchingRef.current = false;
+  }, []);
+
+  const transitionToPortraitGroup = useCallback(
+    (targetIdx: number, dir?: 'next' | 'prev') => {
+      const groupCount = activeSession.groups.length;
+      if (groupCount < 2) return;
+      const nextIdx = ((targetIdx % groupCount) + groupCount) % groupCount;
+      if (nextIdx === safePortraitGroupIdx || isPortraitSwitchingRef.current) return;
+
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const direction: 'next' | 'prev' =
+        dir ?? (nextIdx > safePortraitGroupIdx ? 'next' : 'prev');
+
+      if (prefersReduced) {
+        scrollPosRef.current = 0;
+        if (scrollContainerRef.current) {
+          scrollContainerRef.current.scrollTop = 0;
+        }
+        setPortraitProgressBar(0);
+        setPortraitEnterDir(direction);
+        setPortraitGroupIdx(nextIdx);
+        setPortraitExitDir(null);
+        return;
+      }
+
+      isPortraitSwitchingRef.current = true;
+      setPortraitExitDir(direction);
+
+      if (portraitSwitchTimerRef.current !== null) {
+        window.clearTimeout(portraitSwitchTimerRef.current);
+      }
+
+      portraitSwitchTimerRef.current = window.setTimeout(() => {
+        portraitSwitchTimerRef.current = null;
+        scrollPosRef.current = 0;
+        if (scrollContainerRef.current) {
+          scrollContainerRef.current.scrollTop = 0;
+        }
+        setPortraitProgressBar(0);
+        setPortraitEnterDir(direction);
+        setPortraitGroupIdx(nextIdx);
+        setPortraitExitDir(null);
+        isPortraitSwitchingRef.current = false;
+      }, 260);
+    },
+    [activeSession.groups.length, safePortraitGroupIdx, setPortraitProgressBar]
+  );
+
+  const selectPortraitGroup = useCallback(
+    (idx: number) => {
+      transitionToPortraitGroup(idx);
+    },
+    [transitionToPortraitGroup]
+  );
+
+  // Clean up any pending transition timer on unmount or session/viewport change
+  useEffect(() => {
+    return () => {
+      clearPortraitSwitchTimer();
+    };
+  }, [clearPortraitSwitchTimer]);
+
+  // Reset scroll offset and transition state when switching session or leaving portrait carousel
+  useEffect(() => {
+    clearPortraitSwitchTimer();
+    setPortraitExitDir(null);
+    if (!isPortraitSplitCarousel) return;
+    scrollPosRef.current = 0;
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+    setPortraitProgressBar(isPortraitAutoRotating ? 0 : 1);
+  }, [activeSession.id, isPortraitSplitCarousel, isPortraitAutoRotating, clearPortraitSwitchTimer, setPortraitProgressBar]);
+
+  // Keep progress bar solid when auto-rotation is turned off (manual mode)
+  useEffect(() => {
+    if (!isPortraitSplitCarousel) return;
+    if (!isPortraitAutoRotating) {
+      setPortraitProgressBar(1);
+    }
+  }, [isPortraitSplitCarousel, isPortraitAutoRotating, safePortraitGroupIdx, setPortraitProgressBar]);
+
+  // Portrait phone single-group rotation: ease scroll down (if overflowing) or hold, then fade/slide to next group
+  useEffect(() => {
+    if (!isPortraitAutoRotating || portraitExitDir !== null) {
+      return;
+    }
+
+    const groupCount = activeSession.groups.length;
+    if (groupCount < 2) {
+      return;
+    }
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    let elapsedAtTopMs = 0;
+    let elapsedAtBottomMs = 0;
+    let holdElapsedMs = 0;
+    const holdDurationMs = Math.max(6, settings.pagedIntervalSec) * 1000;
+    const topPauseMs = 1800;
+    const bottomPauseMs = 2200;
+    const easeDistancePx = 60;
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const step = (time: number) => {
+      const dtMs = Math.min(time - lastTime, 100);
+      lastTime = time;
+
+      const container = scrollContainerRef.current;
+      const paused =
+        prefersReduced ||
+        settings.isAutoScrollPaused ||
+        settingsOpen ||
+        editorOpen ||
+        isUserInteractingRef.current ||
+        isPortraitSwitchingRef.current;
+
+      if (container && !paused) {
+        const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+        if (maxScroll <= 16) {
+          holdElapsedMs += dtMs;
+          setPortraitProgressBar(Math.min(holdElapsedMs / holdDurationMs, 1));
+          if (holdElapsedMs >= holdDurationMs) {
+            transitionToPortraitGroup((safePortraitGroupIdx + 1) % groupCount, 'next');
+            return;
+          }
+        } else if (settings.scrollMode === 'continuous') {
+          if (scrollPosRef.current <= 1 && elapsedAtTopMs < topPauseMs) {
+            elapsedAtTopMs += dtMs;
+            setPortraitProgressBar(0);
+          } else if (scrollPosRef.current < maxScroll - 1) {
+            // Smoothstep ramp near top and bottom so start/stop feels gentle instead of abrupt
+            const distFromStart = Math.min(1, scrollPosRef.current / easeDistancePx);
+            const distFromEnd = Math.min(1, (maxScroll - scrollPosRef.current) / easeDistancePx);
+            const edgeT = Math.min(distFromStart, distFromEnd);
+            const smoothEdge = edgeT * edgeT * (3 - 2 * edgeT);
+            const speedFactor = 0.35 + 0.65 * smoothEdge;
+
+            scrollPosRef.current = Math.min(
+              maxScroll,
+              scrollPosRef.current + (settings.scrollSpeed * speedFactor * dtMs) / 1000
+            );
+            container.scrollTop = scrollPosRef.current;
+            setPortraitProgressBar(Math.min(scrollPosRef.current / maxScroll, 1));
+          } else {
+            elapsedAtBottomMs += dtMs;
+            setPortraitProgressBar(1);
+            if (elapsedAtBottomMs >= bottomPauseMs) {
+              transitionToPortraitGroup((safePortraitGroupIdx + 1) % groupCount, 'next');
+              return;
+            }
+          }
+        } else {
+          holdElapsedMs += dtMs;
+          setPortraitProgressBar(Math.min(holdElapsedMs / holdDurationMs, 1));
+          if (holdElapsedMs >= holdDurationMs) {
+            holdElapsedMs = 0;
+            if (container.scrollTop >= maxScroll - 24) {
+              transitionToPortraitGroup((safePortraitGroupIdx + 1) % groupCount, 'next');
+              return;
+            }
+            const stepY = Math.max(container.clientHeight * 0.82, 220);
+            container.scrollTo({
+              top: Math.min(container.scrollTop + stepY, maxScroll),
+              behavior: 'smooth',
+            });
+          }
+        }
+      }
+
+      rafId = requestAnimationFrame(step);
+    };
+
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    isPortraitAutoRotating,
+    portraitExitDir,
+    safePortraitGroupIdx,
+    activeSession.groups.length,
+    settings.scrollMode,
+    settings.pagedIntervalSec,
+    settings.scrollSpeed,
+    settings.isAutoScrollPaused,
+    settingsOpen,
+    editorOpen,
+    setPortraitProgressBar,
+    transitionToPortraitGroup,
+  ]);
+
+  // Continuous seamless sub-pixel auto-scroll engine (desktop / landscape)
   const shouldLoopContinuous =
+    !isPortraitSplitCarousel &&
     settings.layoutMode !== 'spotlight' &&
     settings.scrollMode === 'continuous' &&
     canAutoScroll;
@@ -903,12 +1228,12 @@ export default function App() {
       }
       return result;
     }
-    return activeSession.groups.map((g) => ({
+    return displayGroups.map((g) => ({
       group: g,
       startRoleIndex: 0,
       hideGroupNumber: false,
     }));
-  }, [activeSession.groups, settings.gridColumns]);
+  }, [activeSession.groups, displayGroups, settings.gridColumns]);
 
   // Spotlight & paged auto-rotation
   const spotlightPages = useMemo(() => {
@@ -938,7 +1263,7 @@ export default function App() {
       return pages;
     }
 
-    const size = settings.spotlightPerPage;
+    const size = isPortraitPhone ? 1 : settings.spotlightPerPage;
     const chunks: {group: (typeof activeSession.groups)[number]; startRoleIndex: number; hideGroupNumber: boolean}[][] = [];
     for (let i = 0; i < activeSession.groups.length; i += size) {
       chunks.push(
@@ -950,13 +1275,13 @@ export default function App() {
       );
     }
     return chunks;
-  }, [activeSession.groups, settings.spotlightPerPage]);
+  }, [activeSession.groups, isPortraitPhone, settings.spotlightPerPage]);
 
   const safeSpotlightPage = spotlightPage % Math.max(spotlightPages.length, 1);
 
   // Paged mode for grid/list (smooth scroll by viewport page) OR spotlight slide cycling
   useEffect(() => {
-    if (settings.scrollMode !== 'paged') {
+    if (settings.scrollMode !== 'paged' || (isPortraitSplitCarousel && settings.layoutMode !== 'spotlight')) {
       setPagedProgress(0);
       return;
     }
@@ -1009,6 +1334,7 @@ export default function App() {
     settingsOpen,
     editorOpen,
     spotlightPages.length,
+    isPortraitSplitCarousel,
   ]);
 
   // Keyboard shortcuts for church AV operator convenience
@@ -1057,8 +1383,9 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [editorOpen, settingsOpen, settings.isAutoScrollPaused, settings.scrollMode, settings.scrollSpeed, toggleFullscreen, updateSettings, wakeControls]);
 
-  const gridColsClass =
-    activeSession.groups.length === 2
+  const gridColsClass = isPortraitSplitCarousel
+    ? 'grid-cols-1'
+    : activeSession.groups.length === 2
       ? 'grid-cols-2'
       : settings.gridColumns === 2
         ? 'grid-cols-2'
@@ -1109,11 +1436,29 @@ export default function App() {
 
   const renderRosterBlock = (keySuffix: string) => {
     const hasScripture = settings.showScripture && Boolean(profile.scripture);
+    const portraitStageClass = isPortraitSplitCarousel
+      ? `portrait-group-stage ${
+          portraitExitDir === 'next'
+            ? 'is-exiting-next'
+            : portraitExitDir === 'prev'
+              ? 'is-exiting-prev'
+              : portraitEnterDir === 'next'
+                ? 'portrait-enter-next'
+                : 'portrait-enter-prev'
+        }`
+      : '';
+
     if (settings.layoutMode === 'list') {
+      const animKey = isPortraitSplitCarousel
+        ? `${keySuffix}-${displayGroups[0]?.id || 'group'}`
+        : keySuffix;
       return (
-        <div key={keySuffix} className={hasScripture ? 'pb-1' : 'pb-12'}>
+        <div
+          key={animKey}
+          className={`${hasScripture ? 'pb-1' : 'pb-12'} ${portraitStageClass}`}
+        >
           <BroadcastListView
-            groups={activeSession.groups}
+            groups={displayGroups}
             theme={theme}
             accent={accent}
             settings={settings}
@@ -1125,13 +1470,16 @@ export default function App() {
     }
 
     return (
-      <div key={keySuffix} className={hasScripture ? 'pb-1' : 'pb-8'}>
+      <div
+        key={`${keySuffix}-${isPortraitSplitCarousel ? displayGroups[0]?.id || 'group' : 'all'}`}
+        className={`${hasScripture ? 'pb-1' : 'pb-8'} ${portraitStageClass}`}
+      >
         <div className={`grid ${gridColsClass} ${gapClass} items-start`}>
           {gridDisplayItems.map((item, idx) => (
             <MinistryGroupCard
               key={`${item.group.id}-${keySuffix}`}
               group={item.group}
-              index={idx}
+              index={isPortraitSplitCarousel ? safePortraitGroupIdx : idx}
               theme={theme}
               accent={accent}
               settings={settings}
@@ -1274,11 +1622,87 @@ export default function App() {
       {/* Locked category & column headers above the scroll container in list mode */}
       {settings.layoutMode === 'list' && (
         <BroadcastListHeader
-          groups={activeSession.groups}
+          groups={displayGroups}
           theme={theme}
           accent={accent}
           settings={settings}
+          groupTabs={
+            isPortraitSplitCarousel
+              ? {
+                  groups: activeSession.groups,
+                  activeIndex: safePortraitGroupIdx,
+                  onSelect: selectPortraitGroup,
+                  progressRef: portraitProgressBarRef,
+                  showProgress: isPortraitAutoRotating,
+                }
+              : undefined
+          }
         />
+      )}
+
+      {/* Portrait phone group switcher bar for grid card mode */}
+      {settings.layoutMode === 'grid' && isPortraitSplitCarousel && (
+        <div
+          className="relative z-20 shrink-0 px-3 pt-2"
+          style={{
+            backgroundColor: settings.useBackdropImage
+              ? `rgba(${theme.scrimBase}, 0.78)`
+              : theme.bg,
+          }}
+        >
+          <div
+            className="flex items-stretch gap-3 overflow-x-auto no-scrollbar whitespace-nowrap"
+            style={{borderBottom: `1px solid ${theme.border}`}}
+            role="tablist"
+            aria-label="事工组别切换"
+          >
+            {activeSession.groups.map((tabGroup, idx) => {
+              const isActive = idx === safePortraitGroupIdx;
+              return (
+                <button
+                  key={tabGroup.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => selectPortraitGroup(idx)}
+                  className="relative flex-1 min-w-0 pb-1.5 pt-0.5 flex items-baseline justify-center gap-1.5 cursor-pointer transition-opacity duration-300 whitespace-nowrap"
+                  style={{opacity: isActive ? 1 : 0.52}}
+                >
+                  <span
+                    className="tabular-nums text-xs font-medium transition-colors duration-300"
+                    style={{color: isActive ? accent : theme.textMuted}}
+                  >
+                    {String(idx + 1).padStart(2, '0')}.
+                  </span>
+                  <span
+                    className={`${settings.fontStyle === 'serif' ? 'font-display-serif' : 'font-display-sans'} text-sm font-bold truncate transition-colors duration-300`}
+                    style={{color: isActive ? theme.textPrimary : theme.textSecondary}}
+                  >
+                    {tabGroup.name}
+                  </span>
+                  {isActive && (
+                    <span
+                      className="absolute left-0 right-0 bottom-0 h-[2px] rounded-full overflow-hidden"
+                      style={{backgroundColor: theme.border}}
+                      aria-hidden="true"
+                    >
+                      <span
+                        ref={portraitProgressBarRef}
+                        className="block h-full w-full"
+                        style={{
+                          backgroundColor: accent,
+                          transformOrigin: 'left center',
+                          transform: isPortraitAutoRotating ? 'scaleX(0)' : 'scaleX(1)',
+                          willChange: 'transform',
+                        }}
+                      />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       )}
 
       {/* Main scrolling / spotlight stage */}
@@ -1307,7 +1731,7 @@ export default function App() {
               <div
                 key={`spotlight-${activeSession.id}-${safeSpotlightPage}`}
                 className={`animate-spotlight-enter grid gap-4 sm:gap-6 items-stretch ${
-                  settings.spotlightPerPage === 1
+                  isPortraitPhone || settings.spotlightPerPage === 1
                     ? 'grid-cols-1 max-w-3xl mx-auto w-full'
                     : settings.spotlightPerPage === 2
                       ? 'grid-cols-2'
@@ -1741,6 +2165,7 @@ export default function App() {
               if (!authUserRef.current || !isAdminRef.current) return;
               commitState(() => next);
             }}
+            onImportParsedColumns={importParsedColumns}
             theme={theme}
             accent={accent}
             roomId={roomId}

@@ -107,3 +107,99 @@ export async function compressBackdropImage(file: File): Promise<CompressedBackd
 
   throw new Error('图片压缩后仍超出云端同步大小限制，请更换更简洁的图片重试');
 }
+
+export interface PreparedRosterImage {
+  base64: string;
+  mimeType: SupportedBackdropMime;
+  previewUrl: string;
+  sizeBytes: number;
+}
+
+const MAX_ROSTER_UPLOAD_BYTES = 4.5 * 1024 * 1024;
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('无法读取该图片文件，请重试'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function renderToWhiteJpegDataUrl(
+  img: HTMLImageElement,
+  maxEdge: number,
+  quality: number
+): string {
+  const srcW = img.naturalWidth || img.width;
+  const srcH = img.naturalHeight || img.height;
+  const scale = Math.min(1, maxEdge / Math.max(srcW, srcH, 1));
+  const targetW = Math.max(1, Math.round(srcW * scale));
+  const targetH = Math.max(1, Math.round(srcH * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('当前浏览器不支持图片处理');
+  }
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, targetW, targetH);
+  ctx.drawImage(img, 0, 0, targetW, targetH);
+  return canvas.toDataURL('image/jpeg', quality);
+}
+
+/**
+ * Prepares a ministry schedule table screenshot for server-side recognition.
+ * Preserves sharp original PNG/WebP/JPEG bytes when within size limits so small Chinese names stay crisp.
+ */
+export async function prepareRosterImageForUpload(file: File): Promise<PreparedRosterImage> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('请选择图片文件（支持 PNG、JPG、WebP 格式）');
+  }
+  if (file.size > 25 * 1024 * 1024) {
+    throw new Error('图片体积过大（超过 25MB），请先裁剪或压缩后再上传');
+  }
+
+  const supportedMime =
+    file.type === 'image/png' || file.type === 'image/jpeg' || file.type === 'image/webp'
+      ? (file.type as SupportedBackdropMime)
+      : null;
+
+  if (supportedMime && file.size <= MAX_ROSTER_UPLOAD_BYTES) {
+    const dataUrl = await readFileAsDataUrl(file);
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx > 0 && parseImageDataUrlMime(dataUrl)) {
+      return {
+        base64: dataUrl.slice(commaIdx + 1),
+        mimeType: supportedMime,
+        previewUrl: dataUrl,
+        sizeBytes: file.size,
+      };
+    }
+  }
+
+  const img = await loadImageElement(file);
+  const attempts: Array<{maxEdge: number; quality: number}> = [
+    {maxEdge: 2200, quality: 0.9},
+    {maxEdge: 1920, quality: 0.85},
+    {maxEdge: 1600, quality: 0.78},
+  ];
+  for (const {maxEdge, quality} of attempts) {
+    const dataUrl = renderToWhiteJpegDataUrl(img, maxEdge, quality);
+    const bytes = estimateBase64Bytes(dataUrl);
+    if (bytes <= MAX_ROSTER_UPLOAD_BYTES && parseImageDataUrlMime(dataUrl)) {
+      const commaIdx = dataUrl.indexOf(',');
+      return {
+        base64: dataUrl.slice(commaIdx + 1),
+        mimeType: 'image/jpeg',
+        previewUrl: dataUrl,
+        sizeBytes: bytes,
+      };
+    }
+  }
+
+  throw new Error('图片处理后体积仍然过大，请裁剪至表格区域后重试');
+}
+
