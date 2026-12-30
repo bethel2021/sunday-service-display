@@ -233,49 +233,70 @@ export default function App() {
     };
   }, []);
 
-  // Track unique weekly homepage visitor (deduplicated server-side by IP per display cycle)
+  // Track unique weekly homepage visitor (deduplicated server-side by IP per display cycle).
+  // Fires immediately on mount (independent of awaitingCloudData) with retry + bfcache support.
   useEffect(() => {
-    if (awaitingCloudData || visitorTrackedRef.current) return;
     let cancelled = false;
-    let completed = false;
-    fetch('/api/visit', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({roomId, todayISO: nowDateKey}),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
+    let retryTimer: number | null = null;
+
+    const runTrack = async (attempt: number) => {
+      if (cancelled || visitorTrackedRef.current) return;
+      try {
+        const res = await fetch('/api/visit', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          cache: 'no-store',
+          body: JSON.stringify({roomId, todayISO: nowDateKey}),
+        });
+        const data = res.ok ? await res.json().catch(() => null) : null;
+        if (cancelled) return;
         if (
-          cancelled ||
-          !data ||
-          !data.tracked ||
-          typeof data.visitorNumber !== 'number' ||
-          data.visitorNumber < 1
+          data &&
+          data.tracked &&
+          typeof data.visitorNumber === 'number' &&
+          data.visitorNumber >= 1
         ) {
+          visitorTrackedRef.current = true;
+          setVisitorInfo({
+            visitorNumber: data.visitorNumber,
+            totalCount: Number(data.totalCount) || data.visitorNumber,
+            isNewVisitor: Boolean(data.isNewVisitor),
+            cycleKey: typeof data.cycleKey === 'string' ? data.cycleKey : '',
+            sessionName: typeof data.sessionName === 'string' ? data.sessionName : '',
+            serviceDate: typeof data.serviceDate === 'string' ? data.serviceDate : '',
+            windowStart: typeof data.windowStart === 'string' ? data.windowStart : '',
+            windowEnd: typeof data.windowEnd === 'string' ? data.windowEnd : '',
+          });
+          setVisitorModalOpen(true);
           return;
         }
-        completed = true;
-        visitorTrackedRef.current = true;
-        setVisitorInfo({
-          visitorNumber: data.visitorNumber,
-          totalCount: Number(data.totalCount) || data.visitorNumber,
-          isNewVisitor: Boolean(data.isNewVisitor),
-          cycleKey: typeof data.cycleKey === 'string' ? data.cycleKey : '',
-          sessionName: typeof data.sessionName === 'string' ? data.sessionName : '',
-          serviceDate: typeof data.serviceDate === 'string' ? data.serviceDate : '',
-          windowStart: typeof data.windowStart === 'string' ? data.windowStart : '',
-          windowEnd: typeof data.windowEnd === 'string' ? data.windowEnd : '',
-        });
-        setVisitorModalOpen(true);
-      })
-      .catch(() => {
-        // Silently skip popup if tracking endpoint is unreachable
-      });
+      } catch {
+        // Retry below on transient network error
+      }
+      if (!cancelled && !visitorTrackedRef.current && attempt < 3) {
+        const delayMs = attempt === 0 ? 500 : attempt === 1 ? 1200 : 2500;
+        retryTimer = window.setTimeout(() => {
+          void runTrack(attempt + 1);
+        }, delayMs);
+      }
+    };
+
+    void runTrack(0);
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted && !cancelled) {
+        visitorTrackedRef.current = false;
+        void runTrack(0);
+      }
+    };
+    window.addEventListener('pageshow', handlePageShow);
+
     return () => {
       cancelled = true;
-      if (!completed) visitorTrackedRef.current = false;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      window.removeEventListener('pageshow', handlePageShow);
     };
-  }, [awaitingCloudData, roomId, nowDateKey]);
+  }, [roomId, nowDateKey]);
 
   const handleCloseVisitorModal = useCallback(() => {
     setVisitorModalOpen(false);

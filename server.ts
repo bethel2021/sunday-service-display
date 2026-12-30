@@ -29,7 +29,8 @@ const VALID_UID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 const PARSE_RATE_WINDOW_MS = 60_000;
 const PARSE_RATE_MAX_REQUESTS = 10;
 const VISIT_RATE_WINDOW_MS = 60_000;
-const VISIT_RATE_MAX_REQUESTS = 30;
+const VISIT_RATE_MAX_REQUESTS = 120;
+const FIRESTORE_FETCH_TIMEOUT_MS = 5_000;
 const AUTO_SWITCH_LEAD_DAYS = 4;
 const VALID_ROOM_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
 const ISO_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -227,10 +228,29 @@ async function fetchFirestoreDoc(
 ): Promise<{doc: FirestoreDoc | null; status: number}> {
   const url = new URL(`${getFirestoreBaseUrl()}/${relativePath}`);
   if (transaction) url.searchParams.set('transaction', transaction);
-  const res = await fetch(url.toString(), {method: 'GET'});
-  if (res.status === 404) return {doc: null, status: 404};
-  if (!res.ok) return {doc: null, status: res.status};
-  return {doc: (await res.json()) as FirestoreDoc, status: res.status};
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url.toString(), {
+        method: 'GET',
+        signal: AbortSignal.timeout(FIRESTORE_FETCH_TIMEOUT_MS),
+      });
+      if (res.status === 404) return {doc: null, status: 404};
+      if (res.ok) return {doc: (await res.json()) as FirestoreDoc, status: res.status};
+      if (attempt === 0 && res.status >= 500) {
+        await new Promise((r) => setTimeout(r, 150));
+        continue;
+      }
+      return {doc: null, status: res.status};
+    } catch (err) {
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 150));
+        continue;
+      }
+      console.warn('fetchFirestoreDoc failed:', err instanceof Error ? err.message : String(err));
+      return {doc: null, status: 0};
+    }
+  }
+  return {doc: null, status: 0};
 }
 
 async function recordUniqueWeeklyVisit(
@@ -249,7 +269,7 @@ async function recordUniqueWeeklyVisit(
 
   // Optimistic atomic commit loop (Firestore :beginTransaction requires auth, while :commit
   // with currentDocument exists/updateTime preconditions enforces full atomicity via rules).
-  for (let attempt = 0; attempt < 5; attempt++) {
+  for (let attempt = 0; attempt < 6; attempt++) {
     const [curVisitor, curCycle] = await Promise.all([
       fetchFirestoreDoc(visitorRel),
       fetchFirestoreDoc(cycleRel),
@@ -260,8 +280,14 @@ async function recordUniqueWeeklyVisit(
       const total = Math.max(num, Number(curCycle.doc?.fields?.count?.integerValue || String(num)));
       return {visitorNumber: num, totalCount: total, isNewVisitor: false};
     }
-    if (curVisitor.status !== 404 && curVisitor.status !== 200) return null;
-    if (curCycle.status !== 404 && curCycle.status !== 200) return null;
+    if (curVisitor.status !== 404 && curVisitor.status !== 200) {
+      await new Promise((r) => setTimeout(r, 120 * (attempt + 1)));
+      continue;
+    }
+    if (curCycle.status !== 404 && curCycle.status !== 200) {
+      await new Promise((r) => setTimeout(r, 120 * (attempt + 1)));
+      continue;
+    }
 
     const currentCount = curCycle.doc
       ? Math.max(0, Number(curCycle.doc.fields?.count?.integerValue || '0'))
@@ -296,21 +322,42 @@ async function recordUniqueWeeklyVisit(
       updateTransforms: [{fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME'}],
     };
 
-    const commitRes = await fetch(`${baseUrl}:commit`, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({writes: [cycleWrite, visitorWrite]}),
-    });
+    let commitRes: globalThis.Response;
+    try {
+      commitRes = await fetch(`${baseUrl}:commit`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({writes: [cycleWrite, visitorWrite]}),
+        signal: AbortSignal.timeout(FIRESTORE_FETCH_TIMEOUT_MS),
+      });
+    } catch (err) {
+      if (attempt === 5) {
+        console.warn('recordUniqueWeeklyVisit fetch error:', err instanceof Error ? err.message : String(err));
+        return null;
+      }
+      await new Promise((r) => setTimeout(r, 100 * (attempt + 1)));
+      continue;
+    }
 
     if (commitRes.ok) {
       return {visitorNumber: nextCount, totalCount: nextCount, isNewVisitor: true};
     }
 
-    if (commitRes.status !== 409 && commitRes.status !== 400 && commitRes.status !== 412) {
-      console.warn('recordUniqueWeeklyVisit commit status:', commitRes.status);
+    const errText = attempt === 5 ? await commitRes.text().catch(() => '') : '';
+    if (
+      commitRes.status !== 409 &&
+      commitRes.status !== 400 &&
+      commitRes.status !== 412 &&
+      commitRes.status < 500
+    ) {
+      console.warn('recordUniqueWeeklyVisit commit status:', commitRes.status, errText.slice(0, 200));
       return null;
     }
-    await new Promise((r) => setTimeout(r, 60 * (attempt + 1) + Math.floor(Math.random() * 60)));
+    if (attempt === 5) {
+      console.warn('recordUniqueWeeklyVisit exhausted retries:', commitRes.status, errText.slice(0, 200));
+      return null;
+    }
+    await new Promise((r) => setTimeout(r, 70 * (attempt + 1) + Math.floor(Math.random() * 70)));
   }
 
   return null;
@@ -669,6 +716,7 @@ async function startServer() {
     '/api/visit',
     express.json({limit: '4kb'}),
     async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
       const clientIp = extractClientIp(req);
       const rateKey = hashVisitorToken('rate', clientIp);
       if (!checkVisitRateLimit(rateKey)) {
@@ -700,7 +748,6 @@ async function startServer() {
           res.json({tracked: false});
           return;
         }
-        res.setHeader('Cache-Control', 'no-store');
         res.json({
           tracked: true,
           visitorNumber: result.visitorNumber,
