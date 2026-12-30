@@ -18,15 +18,17 @@ interface VisitorWelcomeModalProps {
   info: VisitorTrackResult;
   theme: ThemePalette;
   accent: string;
+  autoDismissMs?: number;
   onClose: () => void;
 }
 
-const AUTO_DISMISS_MS = 8000;
+const DEFAULT_AUTO_DISMISS_MS = 3000;
 
 export const VisitorWelcomeModal: React.FC<VisitorWelcomeModalProps> = ({
   info,
   theme,
   accent,
+  autoDismissMs = DEFAULT_AUTO_DISMISS_MS,
   onClose,
 }) => {
   const [hovered, setHovered] = useState(false);
@@ -41,9 +43,9 @@ export const VisitorWelcomeModal: React.FC<VisitorWelcomeModalProps> = ({
 
   useEffect(() => {
     if (hovered) return;
-    const timer = window.setTimeout(onClose, AUTO_DISMISS_MS);
+    const timer = window.setTimeout(onClose, autoDismissMs);
     return () => window.clearTimeout(timer);
-  }, [hovered, onClose]);
+  }, [hovered, autoDismissMs, onClose]);
 
   const startLabel = info.windowStart ? formatShortMonthDay(info.windowStart) : '';
   const endLabel = info.windowEnd ? formatShortMonthDay(info.windowEnd) : '';
@@ -141,7 +143,7 @@ export const VisitorWelcomeModal: React.FC<VisitorWelcomeModalProps> = ({
             className="block h-full origin-left visitor-progress-bar"
             style={{
               backgroundColor: accent,
-              animationDuration: `${AUTO_DISMISS_MS}ms`,
+              animationDuration: `${autoDismissMs}ms`,
               animationPlayState: hovered ? 'paused' : 'running',
             }}
           />

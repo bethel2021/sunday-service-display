@@ -235,7 +235,7 @@ export default function App() {
 
   // Track unique weekly homepage visitor (deduplicated server-side by IP per display cycle)
   useEffect(() => {
-    if (isPureScreenMode || awaitingCloudData || visitorTrackedRef.current) return;
+    if (awaitingCloudData || visitorTrackedRef.current) return;
     let cancelled = false;
     let completed = false;
     fetch('/api/visit', {
@@ -275,7 +275,7 @@ export default function App() {
       cancelled = true;
       if (!completed) visitorTrackedRef.current = false;
     };
-  }, [isPureScreenMode, awaitingCloudData, roomId, nowDateKey]);
+  }, [awaitingCloudData, roomId, nowDateKey]);
 
   const autoResolution = useMemo(() => {
     const today = parseLocalDateISO(nowDateKey) || new Date();
@@ -2123,8 +2123,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Weekly unique visitor welcome modal (skipped on pure screen TV projection mode) */}
-      {visitorModalOpen && visitorInfo && !isPureScreenMode && !editorOpen && !settingsOpen && (
+      {/* Weekly unique visitor welcome modal (3s auto-close in both normal and pure screen modes) */}
+      {visitorModalOpen && visitorInfo && !editorOpen && !settingsOpen && (
         <VisitorWelcomeModal
           info={visitorInfo}
           theme={theme}
