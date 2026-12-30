@@ -115,6 +115,60 @@
         "updatedAt",
         "updatedByUid"
       ]
+    },
+    "VisitorCycle": {
+      "title": "VisitorCycle",
+      "description": "Weekly Sunday display cycle summary tracking total unique visitor IPs from one week's display start until the next week's display starts.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "description": "Cumulative unique visitor count for this display cycle (starts at 1, increments atomically by 1 per unique IP hash)."
+        },
+        "windowStart": {
+          "type": "string",
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$",
+          "maxLength": 10,
+          "description": "ISO date (YYYY-MM-DD) when this week's ministry schedule began displaying."
+        },
+        "windowEnd": {
+          "type": "string",
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$",
+          "maxLength": 10,
+          "description": "ISO date (YYYY-MM-DD) when this week's display cycle ends (the day before the next week starts)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest unique visitor recorded."
+        }
+      },
+      "required": [
+        "count",
+        "windowStart",
+        "windowEnd",
+        "updatedAt"
+      ]
+    },
+    "VisitorRecord": {
+      "title": "VisitorRecord",
+      "description": "Opaque salted HMAC-SHA256 hash record deduplicating visitors by IP within a single weekly display cycle. Never stores raw IPs or PII.",
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "description": "Assigned sequential visitor number for this IP hash during the cycle."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this unique IP was first recorded in the cycle."
+        }
+      },
+      "required": [
+        "number",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -129,6 +183,18 @@
         "$ref": "#/entities/BackdropAsset"
       },
       "description": "Publicly readable custom backdrop image asset (fixed doc id: 'backdrop') referenced by rosters/{rosterId}.settings.backdropImageUrl. Only verified admins can write or delete."
+    },
+    "/rosters/{rosterId}/visitorStats/{cycleKey}": {
+      "schema": {
+        "$ref": "#/entities/VisitorCycle"
+      },
+      "description": "Weekly unique visitor count summary for each Sunday display cycle. Created at 1 and incremented atomically by 1 via /api/visit."
+    },
+    "/rosters/{rosterId}/visitorStats/{cycleKey}/visitors/{visitorHash}": {
+      "schema": {
+        "$ref": "#/entities/VisitorRecord"
+      },
+      "description": "Immutable salted HMAC-SHA256 IP hash records bound atomically to the parent VisitorCycle count."
     },
     "/admins/{userId}": {
       "schema": {

@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express, {type NextFunction, type Request, type Response} from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -27,9 +28,293 @@ const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const VALID_UID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 const PARSE_RATE_WINDOW_MS = 60_000;
 const PARSE_RATE_MAX_REQUESTS = 10;
+const VISIT_RATE_WINDOW_MS = 60_000;
+const VISIT_RATE_MAX_REQUESTS = 30;
+const AUTO_SWITCH_LEAD_DAYS = 4;
+const VALID_ROOM_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
+const ISO_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
 const GEMINI_TIMEOUT_MS = 60_000;
 
 const parseRateBuckets = new Map<string, number[]>();
+const visitRateBuckets = new Map<string, number[]>();
+
+const VISITOR_HMAC_SECRET =
+  process.env.VISITOR_HASH_SECRET?.trim() ||
+  `sunday-roster-visitor-v1:${firebaseConfig.projectId}:${firebaseConfig.firestoreDatabaseId || '(default)'}`;
+
+function extractClientIp(req: Request): string {
+  const raw = req.ip || req.socket.remoteAddress || '';
+  return raw.replace(/^::ffff:/i, '').trim().slice(0, 64);
+}
+
+function hashVisitorToken(scope: string, ip: string): string {
+  return crypto
+    .createHmac('sha256', VISITOR_HMAC_SECRET)
+    .update(`${scope}|${ip || 'unknown'}`)
+    .digest('hex')
+    .slice(0, 32);
+}
+
+function checkVisitRateLimit(ipHash: string): boolean {
+  const now = Date.now();
+  const cutoff = now - VISIT_RATE_WINDOW_MS;
+  const history = (visitRateBuckets.get(ipHash) ?? []).filter((ts) => ts > cutoff);
+  if (history.length >= VISIT_RATE_MAX_REQUESTS) {
+    visitRateBuckets.set(ipHash, history);
+    return false;
+  }
+  history.push(now);
+  visitRateBuckets.set(ipHash, history);
+  if (visitRateBuckets.size > 500) {
+    for (const [key, timestamps] of visitRateBuckets.entries()) {
+      const alive = timestamps.filter((ts) => ts > cutoff);
+      if (alive.length === 0) visitRateBuckets.delete(key);
+      else visitRateBuckets.set(key, alive);
+    }
+  }
+  return true;
+}
+
+function parseUtcMidnight(iso: string): Date | null {
+  const m = ISO_DATE_REGEX.exec(iso.trim());
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) {
+    return null;
+  }
+  return dt;
+}
+
+function formatUtcISO(dt: Date): string {
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function addDaysISO(iso: string, delta: number): string {
+  const dt = parseUtcMidnight(iso);
+  if (!dt) return '';
+  dt.setUTCDate(dt.getUTCDate() + delta);
+  return formatUtcISO(dt);
+}
+
+function diffDaysISO(fromISO: string, toISO: string): number {
+  const a = parseUtcMidnight(fromISO);
+  const b = parseUtcMidnight(toISO);
+  if (!a || !b) return 0;
+  return Math.round((b.getTime() - a.getTime()) / 86_400_000);
+}
+
+function resolveTrustedTodayISO(clientTodayRaw: unknown): string {
+  const nowUtc = new Date();
+  const serverToday = formatUtcISO(nowUtc);
+  if (typeof clientTodayRaw !== 'string') return serverToday;
+  const candidate = clientTodayRaw.trim();
+  if (!parseUtcMidnight(candidate)) return serverToday;
+  const delta = Math.abs(diffDaysISO(serverToday, candidate));
+  return delta <= 1 ? candidate : serverToday;
+}
+
+interface FirestoreFieldValue {
+  stringValue?: string;
+  integerValue?: string;
+  booleanValue?: boolean;
+  mapValue?: {fields?: Record<string, FirestoreFieldValue>};
+  arrayValue?: {values?: FirestoreFieldValue[]};
+}
+
+interface FirestoreDoc {
+  name?: string;
+  fields?: Record<string, FirestoreFieldValue>;
+  updateTime?: string;
+}
+
+interface ResolvedCycle {
+  cycleKey: string;
+  sessionName: string;
+  serviceDate: string;
+  windowStart: string;
+  windowEnd: string;
+}
+
+function getFirestoreBaseUrl(): string {
+  const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    firebaseConfig.projectId
+  )}/databases/${encodeURIComponent(dbId)}/documents`;
+}
+
+function getFirestoreDocPath(relativePath: string): string {
+  const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+  return `projects/${firebaseConfig.projectId}/databases/${dbId}/documents/${relativePath}`;
+}
+
+function resolveWeeklyCycleFromRosterDoc(
+  docData: FirestoreDoc,
+  todayISO: string
+): ResolvedCycle | null {
+  const fields = docData.fields;
+  if (!fields) return null;
+
+  const autoSwitchVal = fields.settings?.mapValue?.fields?.autoSwitchByDate;
+  const autoSwitchByDate = autoSwitchVal?.booleanValue !== false;
+  const activeSessionId = fields.activeSessionId?.stringValue || '';
+
+  const rawSessions = fields.sessions?.arrayValue?.values ?? [];
+  const sessions = rawSessions
+    .map((v) => {
+      const f = v.mapValue?.fields;
+      if (!f) return null;
+      const id = f.id?.stringValue?.trim() || '';
+      const name = f.name?.stringValue?.trim() || '主日崇拜';
+      const serviceDate = f.serviceDate?.stringValue?.trim() || '';
+      if (!id) return null;
+      return {id, name, serviceDate: parseUtcMidnight(serviceDate) ? serviceDate : ''};
+    })
+    .filter((s): s is {id: string; name: string; serviceDate: string} => s !== null);
+
+  if (sessions.length === 0) return null;
+
+  if (autoSwitchByDate) {
+    const dated = sessions
+      .filter((s) => Boolean(s.serviceDate))
+      .map((s) => ({...s, daysUntil: diffDaysISO(todayISO, s.serviceDate)}))
+      .sort((a, b) => a.serviceDate.localeCompare(b.serviceDate));
+
+    if (dated.length > 0) {
+      const nextFuture = dated.find((item) => item.daysUntil > AUTO_SWITCH_LEAD_DAYS) || null;
+      const inWindow = dated.find(
+        (item) => item.daysUntil >= 0 && item.daysUntil <= AUTO_SWITCH_LEAD_DAYS
+      );
+      const past = dated.filter((item) => item.daysUntil < 0);
+      const chosen = inWindow || (past.length > 0 ? past[past.length - 1] : dated[0]);
+      const windowStart = addDaysISO(chosen.serviceDate, -AUTO_SWITCH_LEAD_DAYS);
+      const windowEnd = nextFuture
+        ? addDaysISO(nextFuture.serviceDate, -(AUTO_SWITCH_LEAD_DAYS + 1))
+        : addDaysISO(chosen.serviceDate, 6 - AUTO_SWITCH_LEAD_DAYS);
+
+      return {
+        cycleKey: chosen.serviceDate,
+        sessionName: chosen.name,
+        serviceDate: chosen.serviceDate,
+        windowStart,
+        windowEnd,
+      };
+    }
+  }
+
+  const fallback = sessions.find((s) => s.id === activeSessionId) || sessions[0];
+  const rawKey = fallback.serviceDate || fallback.id;
+  const cycleKey = VALID_ROOM_ID_REGEX.test(rawKey) ? rawKey : 'current';
+  return {
+    cycleKey,
+    sessionName: fallback.name,
+    serviceDate: fallback.serviceDate,
+    windowStart: fallback.serviceDate ? addDaysISO(fallback.serviceDate, -AUTO_SWITCH_LEAD_DAYS) : '',
+    windowEnd: fallback.serviceDate
+      ? addDaysISO(fallback.serviceDate, 6 - AUTO_SWITCH_LEAD_DAYS)
+      : '',
+  };
+}
+
+async function fetchFirestoreDoc(
+  relativePath: string,
+  transaction?: string
+): Promise<{doc: FirestoreDoc | null; status: number}> {
+  const url = new URL(`${getFirestoreBaseUrl()}/${relativePath}`);
+  if (transaction) url.searchParams.set('transaction', transaction);
+  const res = await fetch(url.toString(), {method: 'GET'});
+  if (res.status === 404) return {doc: null, status: 404};
+  if (!res.ok) return {doc: null, status: res.status};
+  return {doc: (await res.json()) as FirestoreDoc, status: res.status};
+}
+
+async function recordUniqueWeeklyVisit(
+  roomId: string,
+  cycle: ResolvedCycle,
+  visitorHash: string
+): Promise<{visitorNumber: number; totalCount: number; isNewVisitor: boolean} | null> {
+  const baseUrl = getFirestoreBaseUrl();
+  const cycleRel = `rosters/${encodeURIComponent(roomId)}/visitorStats/${encodeURIComponent(cycle.cycleKey)}`;
+  const visitorRel = `${cycleRel}/visitors/${encodeURIComponent(visitorHash)}`;
+
+  const cycleName = getFirestoreDocPath(`rosters/${roomId}/visitorStats/${cycle.cycleKey}`);
+  const visitorName = getFirestoreDocPath(
+    `rosters/${roomId}/visitorStats/${cycle.cycleKey}/visitors/${visitorHash}`
+  );
+
+  // Optimistic atomic commit loop (Firestore :beginTransaction requires auth, while :commit
+  // with currentDocument exists/updateTime preconditions enforces full atomicity via rules).
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const [curVisitor, curCycle] = await Promise.all([
+      fetchFirestoreDoc(visitorRel),
+      fetchFirestoreDoc(cycleRel),
+    ]);
+
+    if (curVisitor.doc) {
+      const num = Number(curVisitor.doc.fields?.number?.integerValue || '1');
+      const total = Math.max(num, Number(curCycle.doc?.fields?.count?.integerValue || String(num)));
+      return {visitorNumber: num, totalCount: total, isNewVisitor: false};
+    }
+    if (curVisitor.status !== 404 && curVisitor.status !== 200) return null;
+    if (curCycle.status !== 404 && curCycle.status !== 200) return null;
+
+    const currentCount = curCycle.doc
+      ? Math.max(0, Number(curCycle.doc.fields?.count?.integerValue || '0'))
+      : 0;
+    const nextCount = currentCount + 1;
+
+    const cycleWrite: Record<string, unknown> = {
+      update: {
+        name: cycleName,
+        fields: {
+          count: {integerValue: String(nextCount)},
+          windowStart: {stringValue: cycle.windowStart},
+          windowEnd: {stringValue: cycle.windowEnd},
+        },
+      },
+      updateTransforms: [{fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME'}],
+    };
+    if (!curCycle.doc) {
+      cycleWrite.currentDocument = {exists: false};
+    } else if (curCycle.doc.updateTime) {
+      cycleWrite.currentDocument = {updateTime: curCycle.doc.updateTime};
+    }
+
+    const visitorWrite = {
+      update: {
+        name: visitorName,
+        fields: {
+          number: {integerValue: String(nextCount)},
+        },
+      },
+      currentDocument: {exists: false},
+      updateTransforms: [{fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME'}],
+    };
+
+    const commitRes = await fetch(`${baseUrl}:commit`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({writes: [cycleWrite, visitorWrite]}),
+    });
+
+    if (commitRes.ok) {
+      return {visitorNumber: nextCount, totalCount: nextCount, isNewVisitor: true};
+    }
+
+    if (commitRes.status !== 409 && commitRes.status !== 400 && commitRes.status !== 412) {
+      console.warn('recordUniqueWeeklyVisit commit status:', commitRes.status);
+      return null;
+    }
+    await new Promise((r) => setTimeout(r, 60 * (attempt + 1) + Math.floor(Math.random() * 60)));
+  }
+
+  return null;
+}
 
 function checkParseRateLimit(uid: string): boolean {
   const now = Date.now();
@@ -370,6 +655,7 @@ async function callGeminiWithRetry(mimeType: string, base64Data: string) {
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
 
   // Baseline security headers (omitting X-Frame-Options so preview embedding works)
   app.use((_req: Request, res: Response, next: NextFunction) => {
@@ -378,6 +664,60 @@ async function startServer() {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     next();
   });
+
+  app.post(
+    '/api/visit',
+    express.json({limit: '4kb'}),
+    async (req: Request, res: Response) => {
+      const clientIp = extractClientIp(req);
+      const rateKey = hashVisitorToken('rate', clientIp);
+      if (!checkVisitRateLimit(rateKey)) {
+        res.status(429).json({tracked: false, error: '请求过于频繁'});
+        return;
+      }
+
+      const body = req.body as {roomId?: unknown; todayISO?: unknown} | undefined;
+      const roomId =
+        typeof body?.roomId === 'string' && VALID_ROOM_ID_REGEX.test(body.roomId.trim())
+          ? body.roomId.trim()
+          : 'main';
+      const todayISO = resolveTrustedTodayISO(body?.todayISO);
+
+      try {
+        const rosterResult = await fetchFirestoreDoc(`rosters/${encodeURIComponent(roomId)}`);
+        if (!rosterResult.doc) {
+          res.json({tracked: false});
+          return;
+        }
+        const cycle = resolveWeeklyCycleFromRosterDoc(rosterResult.doc, todayISO);
+        if (!cycle) {
+          res.json({tracked: false});
+          return;
+        }
+        const visitorHash = hashVisitorToken(`${roomId}|${cycle.cycleKey}`, clientIp);
+        const result = await recordUniqueWeeklyVisit(roomId, cycle, visitorHash);
+        if (!result) {
+          res.json({tracked: false});
+          return;
+        }
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({
+          tracked: true,
+          visitorNumber: result.visitorNumber,
+          totalCount: result.totalCount,
+          isNewVisitor: result.isNewVisitor,
+          cycleKey: cycle.cycleKey,
+          sessionName: cycle.sessionName,
+          serviceDate: cycle.serviceDate,
+          windowStart: cycle.windowStart,
+          windowEnd: cycle.windowEnd,
+        });
+      } catch (err) {
+        console.error('Visitor tracking error:', err instanceof Error ? err.message : String(err));
+        res.json({tracked: false});
+      }
+    }
+  );
 
   app.post(
     '/api/parse-roster-image',

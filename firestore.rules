@@ -12,6 +12,14 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidVisitorHash(hash) {
+      return hash is string && hash.size() == 32 && hash.matches('^[a-f0-9]{32}$');
+    }
+
+    function isValidOptionalDate(val) {
+      return val is string && (val.size() == 0 || val.matches('^\\d{4}-\\d{2}-\\d{2}$'));
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -133,6 +141,22 @@ service cloud.firestore {
         && data.addedByUid is string && data.addedByUid == request.auth.uid;
     }
 
+    function isValidVisitorCycle(data) {
+      return data.keys().hasAll(['count', 'windowStart', 'windowEnd', 'updatedAt'])
+        && data.keys().hasOnly(['count', 'windowStart', 'windowEnd', 'updatedAt'])
+        && data.count is int && data.count >= 1 && data.count <= 1000000
+        && isValidOptionalDate(data.windowStart)
+        && isValidOptionalDate(data.windowEnd)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVisitorRecord(data) {
+      return data.keys().hasAll(['number', 'createdAt'])
+        && data.keys().hasOnly(['number', 'createdAt'])
+        && data.number is int && data.number >= 1 && data.number <= 1000000
+        && data.createdAt is timestamp;
+    }
+
     // Shared Sunday ministry roster boards (no PII stored; public single-doc get for lobby/sanctuary TVs)
     match /rosters/{rosterId} {
       allow get: if isValidId(rosterId);
@@ -191,6 +215,46 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       allow delete: if isAdmin() && isValidId(rosterId) && isValidId(assetId) && assetId == 'backdrop';
+    }
+
+    // Weekly unique visitor count summary (no raw IPs or PII; updated atomically via /api/visit)
+    match /rosters/{rosterId}/visitorStats/{cycleKey} {
+      allow get: if isValidId(rosterId) && isValidId(cycleKey);
+      allow list: if false;
+
+      allow create: if isValidId(rosterId)
+        && isValidId(cycleKey)
+        && isValidVisitorCycle(incoming())
+        && exists(/databases/$(database)/documents/rosters/$(rosterId))
+        && incoming().count == 1
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidVisitorCycle(incoming())
+        && isValidId(rosterId)
+        && isValidId(cycleKey)
+        && exists(/databases/$(database)/documents/rosters/$(rosterId))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['count', 'windowStart', 'windowEnd', 'updatedAt'])
+        && incoming().count == existing().count + 1
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(rosterId) && isValidId(cycleKey);
+
+      // Opaque salted HMAC-SHA256 IP hashes (immutable, never enumerable, no raw IP stored)
+      match /visitors/{visitorHash} {
+        allow get: if isValidId(rosterId) && isValidId(cycleKey) && isValidVisitorHash(visitorHash);
+        allow list: if false;
+
+        allow create: if isValidId(rosterId)
+          && isValidId(cycleKey)
+          && isValidVisitorHash(visitorHash)
+          && isValidVisitorRecord(incoming())
+          && existsAfter(/databases/$(database)/documents/rosters/$(rosterId)/visitorStats/$(cycleKey))
+          && incoming().number == getAfter(/databases/$(database)/documents/rosters/$(rosterId)/visitorStats/$(cycleKey)).data.count
+          && incoming().createdAt == request.time;
+
+        allow update: if false;
+        allow delete: if false;
+      }
     }
 
     // Authorized editor records (no email/PII stored; managed exclusively by unique owner account)

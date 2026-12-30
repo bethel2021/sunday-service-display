@@ -211,12 +211,29 @@ input[type="range"].control-slider::-moz-range-thumb {
   animation: skeleton-pulse 1.5s ease-in-out infinite;
 }
 
+@keyframes visitor-progress-shrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.visitor-progress-bar {
+  will-change: transform;
+  animation-name: visitor-progress-shrink;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-marquee,
   .animate-spotlight-enter,
   .animate-skeleton,
   .portrait-enter-next,
-  .portrait-enter-prev {
+  .portrait-enter-prev,
+  .visitor-progress-bar {
     animation: none !important;
   }
   .portrait-group-stage {

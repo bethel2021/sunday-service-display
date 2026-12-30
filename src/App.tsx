@@ -22,6 +22,7 @@ import {
 import {BroadcastListHeader, BroadcastListView} from './components/BroadcastListView';
 import {DisplayHeader} from './components/DisplayHeader';
 import {MinistryGroupCard} from './components/MinistryGroupCard';
+import {VisitorWelcomeModal, type VisitorTrackResult} from './components/VisitorWelcomeModal';
 
 const RosterEditorDrawer = lazy(() =>
   import('./components/RosterEditorDrawer').then((m) => ({default: m.RosterEditorDrawer}))
@@ -133,6 +134,9 @@ export default function App() {
     return window.innerWidth <= 639 && window.innerHeight > window.innerWidth;
   });
   const [portraitGroupIdx, setPortraitGroupIdx] = useState(0);
+  const [visitorInfo, setVisitorInfo] = useState<VisitorTrackResult | null>(null);
+  const [visitorModalOpen, setVisitorModalOpen] = useState(false);
+  const visitorTrackedRef = useRef(false);
   const [portraitExitDir, setPortraitExitDir] = useState<'next' | 'prev' | null>(null);
   const [portraitEnterDir, setPortraitEnterDir] = useState<'next' | 'prev'>('next');
   const portraitProgressBarRef = useRef<HTMLSpanElement | null>(null);
@@ -228,6 +232,50 @@ export default function App() {
       document.removeEventListener('visibilitychange', checkDate);
     };
   }, []);
+
+  // Track unique weekly homepage visitor (deduplicated server-side by IP per display cycle)
+  useEffect(() => {
+    if (isPureScreenMode || awaitingCloudData || visitorTrackedRef.current) return;
+    let cancelled = false;
+    let completed = false;
+    fetch('/api/visit', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({roomId, todayISO: nowDateKey}),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (
+          cancelled ||
+          !data ||
+          !data.tracked ||
+          typeof data.visitorNumber !== 'number' ||
+          data.visitorNumber < 1
+        ) {
+          return;
+        }
+        completed = true;
+        visitorTrackedRef.current = true;
+        setVisitorInfo({
+          visitorNumber: data.visitorNumber,
+          totalCount: Number(data.totalCount) || data.visitorNumber,
+          isNewVisitor: Boolean(data.isNewVisitor),
+          cycleKey: typeof data.cycleKey === 'string' ? data.cycleKey : '',
+          sessionName: typeof data.sessionName === 'string' ? data.sessionName : '',
+          serviceDate: typeof data.serviceDate === 'string' ? data.serviceDate : '',
+          windowStart: typeof data.windowStart === 'string' ? data.windowStart : '',
+          windowEnd: typeof data.windowEnd === 'string' ? data.windowEnd : '',
+        });
+        setVisitorModalOpen(true);
+      })
+      .catch(() => {
+        // Silently skip popup if tracking endpoint is unreachable
+      });
+    return () => {
+      cancelled = true;
+      if (!completed) visitorTrackedRef.current = false;
+    };
+  }, [isPureScreenMode, awaitingCloudData, roomId, nowDateKey]);
 
   const autoResolution = useMemo(() => {
     const today = parseLocalDateISO(nowDateKey) || new Date();
@@ -2073,6 +2121,16 @@ export default function App() {
             )}
           </div>
         </div>
+      )}
+
+      {/* Weekly unique visitor welcome modal (skipped on pure screen TV projection mode) */}
+      {visitorModalOpen && visitorInfo && !isPureScreenMode && !editorOpen && !settingsOpen && (
+        <VisitorWelcomeModal
+          info={visitorInfo}
+          theme={theme}
+          accent={accent}
+          onClose={() => setVisitorModalOpen(false)}
+        />
       )}
 
       {/* Drawers (lazy-loaded on first open to speed up initial page load) */}
