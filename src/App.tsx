@@ -277,6 +277,10 @@ export default function App() {
     };
   }, [awaitingCloudData, roomId, nowDateKey]);
 
+  const handleCloseVisitorModal = useCallback(() => {
+    setVisitorModalOpen(false);
+  }, []);
+
   const autoResolution = useMemo(() => {
     const today = parseLocalDateISO(nowDateKey) || new Date();
     return resolveAutoSession(sessions, today, AUTO_SWITCH_LEAD_DAYS);
@@ -2129,7 +2133,8 @@ export default function App() {
           info={visitorInfo}
           theme={theme}
           accent={accent}
-          onClose={() => setVisitorModalOpen(false)}
+          pauseOnHover={!isPureScreenMode}
+          onClose={handleCloseVisitorModal}
         />
       )}
 

@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {Users, X} from 'lucide-react';
 import {ThemePalette} from '../types/roster';
 import {formatShortMonthDay} from '../utils/schedule';
@@ -19,6 +19,7 @@ interface VisitorWelcomeModalProps {
   theme: ThemePalette;
   accent: string;
   autoDismissMs?: number;
+  pauseOnHover?: boolean;
   onClose: () => void;
 }
 
@@ -29,23 +30,28 @@ export const VisitorWelcomeModal: React.FC<VisitorWelcomeModalProps> = ({
   theme,
   accent,
   autoDismissMs = DEFAULT_AUTO_DISMISS_MS,
+  pauseOnHover = true,
   onClose,
 }) => {
   const [hovered, setHovered] = useState(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const isPaused = pauseOnHover && hovered;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, []);
 
   useEffect(() => {
-    if (hovered) return;
-    const timer = window.setTimeout(onClose, autoDismissMs);
+    if (isPaused) return;
+    const timer = window.setTimeout(() => onCloseRef.current(), autoDismissMs);
     return () => window.clearTimeout(timer);
-  }, [hovered, autoDismissMs, onClose]);
+  }, [isPaused, autoDismissMs]);
 
   const startLabel = info.windowStart ? formatShortMonthDay(info.windowStart) : '';
   const endLabel = info.windowEnd ? formatShortMonthDay(info.windowEnd) : '';
@@ -69,8 +75,12 @@ export const VisitorWelcomeModal: React.FC<VisitorWelcomeModalProps> = ({
           color: theme.textPrimary,
         }}
         onClick={(e) => e.stopPropagation()}
-        onMouseEnter={() => setHovered(true)}
-        onMouseLeave={() => setHovered(false)}
+        onMouseEnter={() => {
+          if (pauseOnHover) setHovered(true);
+        }}
+        onMouseLeave={() => {
+          if (pauseOnHover) setHovered(false);
+        }}
       >
         <button
           type="button"
@@ -144,7 +154,7 @@ export const VisitorWelcomeModal: React.FC<VisitorWelcomeModalProps> = ({
             style={{
               backgroundColor: accent,
               animationDuration: `${autoDismissMs}ms`,
-              animationPlayState: hovered ? 'paused' : 'running',
+              animationPlayState: isPaused ? 'paused' : 'running',
             }}
           />
         </div>
