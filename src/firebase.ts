@@ -503,3 +503,114 @@ export async function grantAdminAccess(
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
+
+const VISITOR_DEVICE_ID_KEY = 'sunday_visitor_device_id_v1';
+
+async function getOrCreateVisitorDeviceHash(scope: string): Promise<string> {
+  let seed = '';
+  try {
+    seed = localStorage.getItem(VISITOR_DEVICE_ID_KEY) || '';
+    if (!/^[a-zA-Z0-9_-]{16,64}$/.test(seed)) {
+      const buf = new Uint8Array(16);
+      crypto.getRandomValues(buf);
+      seed = Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
+      localStorage.setItem(VISITOR_DEVICE_ID_KEY, seed);
+    }
+  } catch {
+    const buf = new Uint8Array(16);
+    crypto.getRandomValues(buf);
+    seed = Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  const encoded = new TextEncoder().encode(`${scope}|${seed}`);
+  const digest = await crypto.subtle.digest('SHA-256', encoded);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, 32);
+}
+
+/**
+ * Fallback visitor counter used when the Express `/api/visit` endpoint is unavailable
+ * (e.g., static hosting or an un-republished preview). Persists directly to Firestore
+ * using an atomic writeBatch matching `firestore.rules`.
+ */
+export async function trackWeeklyVisitViaFirestore(
+  roomId: string,
+  cycle: {
+    cycleKey: string;
+    sessionName: string;
+    serviceDate: string;
+    windowStart: string;
+    windowEnd: string;
+  }
+): Promise<{
+  visitorNumber: number;
+  totalCount: number;
+  isNewVisitor: boolean;
+  cycleKey: string;
+  sessionName: string;
+  serviceDate: string;
+  windowStart: string;
+  windowEnd: string;
+} | null> {
+  if (!VALID_ID_REGEX.test(roomId) || !VALID_ID_REGEX.test(cycle.cycleKey)) {
+    return null;
+  }
+  const visitorHash = await getOrCreateVisitorDeviceHash(`${roomId}|${cycle.cycleKey}`);
+  const cycleRef = doc(db, 'rosters', roomId, 'visitorStats', cycle.cycleKey);
+  const visitorRef = doc(
+    db,
+    'rosters',
+    roomId,
+    'visitorStats',
+    cycle.cycleKey,
+    'visitors',
+    visitorHash
+  );
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const [visitorSnap, cycleSnap] = await Promise.all([getDoc(visitorRef), getDoc(cycleRef)]);
+      if (visitorSnap.exists()) {
+        const num = Math.max(1, Number(visitorSnap.data()?.number) || 1);
+        const total = Math.max(
+          num,
+          cycleSnap.exists() ? Number(cycleSnap.data()?.count) || num : num
+        );
+        return {
+          visitorNumber: num,
+          totalCount: total,
+          isNewVisitor: false,
+          ...cycle,
+        };
+      }
+
+      const currentCount = cycleSnap.exists()
+        ? Math.max(0, Number(cycleSnap.data()?.count) || 0)
+        : 0;
+      const nextCount = currentCount + 1;
+
+      const batch = writeBatch(db);
+      batch.set(cycleRef, {
+        count: nextCount,
+        windowStart: cycle.windowStart,
+        windowEnd: cycle.windowEnd,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(visitorRef, {
+        number: nextCount,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+
+      return {
+        visitorNumber: nextCount,
+        totalCount: nextCount,
+        isNewVisitor: true,
+        ...cycle,
+      };
+    } catch {
+      await new Promise((r) => setTimeout(r, 80 * (attempt + 1)));
+    }
+  }
+  return null;
+}

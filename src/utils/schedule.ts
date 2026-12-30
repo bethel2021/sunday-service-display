@@ -319,3 +319,62 @@ export function getSessionScheduleStatus(
     tone: 'upcoming',
   };
 }
+
+export interface WeeklyCycleInfo {
+  cycleKey: string;
+  sessionName: string;
+  serviceDate: string;
+  windowStart: string;
+  windowEnd: string;
+}
+
+function addDaysToISO(iso: string, delta: number): string {
+  const d = parseLocalDateISO(iso);
+  if (!d) return '';
+  d.setDate(d.getDate() + delta);
+  return formatLocalDateISO(d);
+}
+
+/**
+ * Computes the active weekly visitor counting cycle matching server.ts logic:
+ * starts `leadDays` before the active Sunday and ends the day before the next Sunday starts.
+ */
+export function resolveWeeklyCycleInfo(
+  sessions: ServiceSession[],
+  activeSessionId: string,
+  autoSwitchByDate: boolean,
+  today = new Date(),
+  leadDays = AUTO_SWITCH_LEAD_DAYS
+): WeeklyCycleInfo | null {
+  if (!Array.isArray(sessions) || sessions.length === 0) return null;
+
+  if (autoSwitchByDate) {
+    const res = resolveAutoSession(sessions, today, leadDays);
+    if (res.session && res.session.serviceDate && parseLocalDateISO(res.session.serviceDate)) {
+      const sd = res.session.serviceDate;
+      const windowStart = addDaysToISO(sd, -leadDays);
+      const windowEnd = res.nextUpcoming?.switchDateISO
+        ? addDaysToISO(res.nextUpcoming.switchDateISO, -1)
+        : addDaysToISO(sd, 6 - leadDays);
+      return {
+        cycleKey: sd,
+        sessionName: res.session.name,
+        serviceDate: sd,
+        windowStart,
+        windowEnd,
+      };
+    }
+  }
+
+  const fallback = sessions.find((s) => s.id === activeSessionId) || sessions[0];
+  const rawKey = fallback.serviceDate || fallback.id;
+  const cycleKey = /^[a-zA-Z0-9_-]{1,64}$/.test(rawKey) ? rawKey : 'current';
+  const validDate = fallback.serviceDate && parseLocalDateISO(fallback.serviceDate) ? fallback.serviceDate : '';
+  return {
+    cycleKey,
+    sessionName: fallback.name,
+    serviceDate: validDate,
+    windowStart: validDate ? addDaysToISO(validDate, -leadDays) : '',
+    windowEnd: validDate ? addDaysToISO(validDate, 6 - leadDays) : '',
+  };
+}

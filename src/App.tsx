@@ -47,6 +47,7 @@ import {
   subscribeAuth,
   subscribeCloudRoster,
   testConnection,
+  trackWeeklyVisitViaFirestore,
 } from './firebase';
 import {
   AppState,
@@ -77,6 +78,7 @@ import {
   isAllowedGenerationMonth,
   parseLocalDateISO,
   resolveAutoSession,
+  resolveWeeklyCycleInfo,
   sortSessionsChronologically,
 } from './utils/schedule';
 
@@ -233,14 +235,60 @@ export default function App() {
     };
   }, []);
 
-  // Track unique weekly homepage visitor (deduplicated server-side by IP per display cycle).
-  // Fires immediately on mount (independent of awaitingCloudData) with retry + bfcache support.
+  // Track unique weekly homepage visitor:
+  // 1) Prefer server-side `/api/visit` (true HMAC-hashed IP deduplication).
+  // 2) If `/api/visit` is unavailable (static hosting / older shared build), fall back
+  //    automatically to direct Firestore batch persistence so the popup still works everywhere.
   useEffect(() => {
     let cancelled = false;
     let retryTimer: number | null = null;
 
+    const applyResult = (data: {
+      visitorNumber: number;
+      totalCount: number;
+      isNewVisitor: boolean;
+      cycleKey?: string;
+      sessionName?: string;
+      serviceDate?: string;
+      windowStart?: string;
+      windowEnd?: string;
+    }) => {
+      if (cancelled || visitorTrackedRef.current) return;
+      visitorTrackedRef.current = true;
+      setVisitorInfo({
+        visitorNumber: data.visitorNumber,
+        totalCount: Number(data.totalCount) || data.visitorNumber,
+        isNewVisitor: Boolean(data.isNewVisitor),
+        cycleKey: typeof data.cycleKey === 'string' ? data.cycleKey : '',
+        sessionName: typeof data.sessionName === 'string' ? data.sessionName : '',
+        serviceDate: typeof data.serviceDate === 'string' ? data.serviceDate : '',
+        windowStart: typeof data.windowStart === 'string' ? data.windowStart : '',
+        windowEnd: typeof data.windowEnd === 'string' ? data.windowEnd : '',
+      });
+      setVisitorModalOpen(true);
+    };
+
+    const runFirestoreFallback = async () => {
+      if (cancelled || visitorTrackedRef.current || awaitingCloudData) return;
+      const snap = latestStateRef.current;
+      const today = parseLocalDateISO(nowDateKey) || new Date();
+      const cycle = resolveWeeklyCycleInfo(
+        snap.sessions,
+        snap.activeSessionId,
+        snap.settings.autoSwitchByDate !== false,
+        today,
+        AUTO_SWITCH_LEAD_DAYS
+      );
+      if (!cycle) return;
+      const fallbackRes = await trackWeeklyVisitViaFirestore(roomId, cycle);
+      if (fallbackRes && fallbackRes.visitorNumber >= 1) {
+        applyResult(fallbackRes);
+      }
+    };
+
     const runTrack = async (attempt: number) => {
       if (cancelled || visitorTrackedRef.current) return;
+      let shouldFallbackImmediately = false;
       try {
         const res = await fetch('/api/visit', {
           method: 'POST',
@@ -248,37 +296,33 @@ export default function App() {
           cache: 'no-store',
           body: JSON.stringify({roomId, todayISO: nowDateKey}),
         });
-        const data = res.ok ? await res.json().catch(() => null) : null;
-        if (cancelled) return;
-        if (
-          data &&
-          data.tracked &&
-          typeof data.visitorNumber === 'number' &&
-          data.visitorNumber >= 1
-        ) {
-          visitorTrackedRef.current = true;
-          setVisitorInfo({
-            visitorNumber: data.visitorNumber,
-            totalCount: Number(data.totalCount) || data.visitorNumber,
-            isNewVisitor: Boolean(data.isNewVisitor),
-            cycleKey: typeof data.cycleKey === 'string' ? data.cycleKey : '',
-            sessionName: typeof data.sessionName === 'string' ? data.sessionName : '',
-            serviceDate: typeof data.serviceDate === 'string' ? data.serviceDate : '',
-            windowStart: typeof data.windowStart === 'string' ? data.windowStart : '',
-            windowEnd: typeof data.windowEnd === 'string' ? data.windowEnd : '',
-          });
-          setVisitorModalOpen(true);
-          return;
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.status === 404 || res.status === 405 || !contentType.includes('application/json')) {
+          shouldFallbackImmediately = true;
+        } else if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (cancelled) return;
+          if (
+            data &&
+            data.tracked &&
+            typeof data.visitorNumber === 'number' &&
+            data.visitorNumber >= 1
+          ) {
+            applyResult(data);
+            return;
+          }
         }
       } catch {
-        // Retry below on transient network error
+        // Retry once on transient network error, then fall back to Firestore directly
       }
-      if (!cancelled && !visitorTrackedRef.current && attempt < 3) {
-        const delayMs = attempt === 0 ? 500 : attempt === 1 ? 1200 : 2500;
-        retryTimer = window.setTimeout(() => {
-          void runTrack(attempt + 1);
-        }, delayMs);
+      if (cancelled || visitorTrackedRef.current) return;
+      if (shouldFallbackImmediately || attempt >= 1) {
+        await runFirestoreFallback();
+        return;
       }
+      retryTimer = window.setTimeout(() => {
+        void runTrack(attempt + 1);
+      }, 450);
     };
 
     void runTrack(0);
@@ -296,7 +340,7 @@ export default function App() {
       if (retryTimer !== null) window.clearTimeout(retryTimer);
       window.removeEventListener('pageshow', handlePageShow);
     };
-  }, [roomId, nowDateKey]);
+  }, [roomId, nowDateKey, awaitingCloudData]);
 
   const handleCloseVisitorModal = useCallback(() => {
     setVisitorModalOpen(false);
