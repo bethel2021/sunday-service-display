@@ -506,26 +506,79 @@ export async function grantAdminAccess(
 
 const VISITOR_DEVICE_ID_KEY = 'sunday_visitor_device_id_v1';
 
+function createFallbackRandomSeed(): string {
+  const parts = [
+    Date.now().toString(36),
+    Math.random().toString(36).slice(2, 12),
+    Math.random().toString(36).slice(2, 12),
+  ];
+  return parts.join('').replace(/[^a-zA-Z0-9]/g, '').slice(0, 32).padEnd(24, '0');
+}
+
+function fallbackHex32(input: string): string {
+  // Deterministic 128-bit (32 lowercase hex) mix for environments without crypto.subtle
+  const seeds = [0x811c9dc5, 0x9e3779b9, 0x85ebca6b, 0xc2b2ae35];
+  const primes = [0x01000193, 0x27d4eb2f, 0x165667b1, 0x9e3779b1];
+  const lanes = [...seeds];
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    for (let j = 0; j < 4; j++) {
+      let h = lanes[j] ^ (ch + j * 31 + i);
+      h = Math.imul(h, primes[j]);
+      lanes[j] = (h ^ (h >>> 15)) >>> 0;
+    }
+  }
+  return lanes
+    .map((lane) => {
+      let h = lane;
+      h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+      h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+      return ((h ^ (h >>> 16)) >>> 0).toString(16).padStart(8, '0');
+    })
+    .join('');
+}
+
 async function getOrCreateVisitorDeviceHash(scope: string): Promise<string> {
+  const generateSeed = (): string => {
+    try {
+      if (typeof globalThis.crypto?.getRandomValues === 'function') {
+        const buf = new Uint8Array(16);
+        globalThis.crypto.getRandomValues(buf);
+        return Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
+      }
+    } catch {
+      // Fall through to non-crypto seed
+    }
+    return createFallbackRandomSeed();
+  };
+
   let seed = '';
   try {
     seed = localStorage.getItem(VISITOR_DEVICE_ID_KEY) || '';
     if (!/^[a-zA-Z0-9_-]{16,64}$/.test(seed)) {
-      const buf = new Uint8Array(16);
-      crypto.getRandomValues(buf);
-      seed = Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
+      seed = generateSeed();
       localStorage.setItem(VISITOR_DEVICE_ID_KEY, seed);
     }
   } catch {
-    const buf = new Uint8Array(16);
-    crypto.getRandomValues(buf);
-    seed = Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
+    seed = generateSeed();
   }
-  const encoded = new TextEncoder().encode(`${scope}|${seed}`);
-  const digest = await crypto.subtle.digest('SHA-256', encoded);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0'))
-    .join('')
-    .slice(0, 32);
+
+  const raw = `${scope}|${seed}`;
+  try {
+    if (
+      typeof globalThis.crypto?.subtle?.digest === 'function' &&
+      typeof TextEncoder === 'function'
+    ) {
+      const encoded = new TextEncoder().encode(raw);
+      const digest = await globalThis.crypto.subtle.digest('SHA-256', encoded);
+      return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0'))
+        .join('')
+        .slice(0, 32);
+    }
+  } catch {
+    // Fall through to pure-JS 32-hex hash (non-HTTPS or older WebViews)
+  }
+  return fallbackHex32(raw);
 }
 
 /**
@@ -555,7 +608,18 @@ export async function trackWeeklyVisitViaFirestore(
   if (!VALID_ID_REGEX.test(roomId) || !VALID_ID_REGEX.test(cycle.cycleKey)) {
     return null;
   }
-  const visitorHash = await getOrCreateVisitorDeviceHash(`${roomId}|${cycle.cycleKey}`);
+
+  const safeWindowStart = /^\d{4}-\d{2}-\d{2}$/.test(cycle.windowStart) ? cycle.windowStart : '';
+  const safeWindowEnd = /^\d{4}-\d{2}-\d{2}$/.test(cycle.windowEnd) ? cycle.windowEnd : '';
+
+  let visitorHash: string;
+  try {
+    visitorHash = await getOrCreateVisitorDeviceHash(`${roomId}|${cycle.cycleKey}`);
+  } catch (err) {
+    console.warn('Visitor hash generation failed:', err instanceof Error ? err.message : String(err));
+    return null;
+  }
+
   const cycleRef = doc(db, 'rosters', roomId, 'visitorStats', cycle.cycleKey);
   const visitorRef = doc(
     db,
@@ -571,29 +635,31 @@ export async function trackWeeklyVisitViaFirestore(
     try {
       const [visitorSnap, cycleSnap] = await Promise.all([getDoc(visitorRef), getDoc(cycleRef)]);
       if (visitorSnap.exists()) {
-        const num = Math.max(1, Number(visitorSnap.data()?.number) || 1);
+        const num = Math.max(1, Math.floor(Number(visitorSnap.data()?.number) || 1));
         const total = Math.max(
           num,
-          cycleSnap.exists() ? Number(cycleSnap.data()?.count) || num : num
+          cycleSnap.exists() ? Math.floor(Number(cycleSnap.data()?.count) || num) : num
         );
         return {
           visitorNumber: num,
           totalCount: total,
           isNewVisitor: false,
           ...cycle,
+          windowStart: safeWindowStart,
+          windowEnd: safeWindowEnd,
         };
       }
 
       const currentCount = cycleSnap.exists()
-        ? Math.max(0, Number(cycleSnap.data()?.count) || 0)
+        ? Math.max(0, Math.floor(Number(cycleSnap.data()?.count) || 0))
         : 0;
       const nextCount = currentCount + 1;
 
       const batch = writeBatch(db);
       batch.set(cycleRef, {
         count: nextCount,
-        windowStart: cycle.windowStart,
-        windowEnd: cycle.windowEnd,
+        windowStart: safeWindowStart,
+        windowEnd: safeWindowEnd,
         updatedAt: serverTimestamp(),
       });
       batch.set(visitorRef, {
@@ -607,8 +673,17 @@ export async function trackWeeklyVisitViaFirestore(
         totalCount: nextCount,
         isNewVisitor: true,
         ...cycle,
+        windowStart: safeWindowStart,
+        windowEnd: safeWindowEnd,
       };
-    } catch {
+    } catch (err) {
+      if (attempt === 3) {
+        console.warn(
+          'Visitor Firestore fallback failed:',
+          err instanceof Error ? err.message : String(err)
+        );
+        return null;
+      }
       await new Promise((r) => setTimeout(r, 80 * (attempt + 1)));
     }
   }

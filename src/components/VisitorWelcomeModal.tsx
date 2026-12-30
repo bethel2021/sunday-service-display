@@ -60,7 +60,7 @@ export const VisitorWelcomeModal: React.FC<VisitorWelcomeModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center px-5"
+      className="fixed inset-0 z-[9999] flex items-center justify-center px-5"
       style={{backgroundColor: 'rgba(0, 0, 0, 0.42)', backdropFilter: 'blur(3px)'}}
       onClick={onClose}
       role="dialog"

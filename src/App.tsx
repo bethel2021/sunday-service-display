@@ -235,15 +235,14 @@ export default function App() {
     };
   }, []);
 
-  // Track unique weekly homepage visitor:
-  // 1) Prefer server-side `/api/visit` (true HMAC-hashed IP deduplication).
-  // 2) If `/api/visit` is unavailable (static hosting / older shared build), fall back
-  //    automatically to direct Firestore batch persistence so the popup still works everywhere.
-  useEffect(() => {
-    let cancelled = false;
-    let retryTimer: number | null = null;
+  const [needsVisitorFallback, setNeedsVisitorFallback] = useState(false);
 
-    const applyResult = (data: {
+  // Track unique weekly homepage visitor:
+  // 1) Prefer server-side `/api/visit` (true HMAC-hashed IP deduplication) with a 4s timeout.
+  // 2) If `/api/visit` is unavailable, slow, or returns non-JSON (static hosting / older shared build),
+  //    fall back automatically to direct Firestore batch persistence once cloud data is ready.
+  const applyVisitorTrackResult = useCallback(
+    (data: {
       visitorNumber: number;
       totalCount: number;
       isNewVisitor: boolean;
@@ -253,8 +252,9 @@ export default function App() {
       windowStart?: string;
       windowEnd?: string;
     }) => {
-      if (cancelled || visitorTrackedRef.current) return;
+      if (visitorTrackedRef.current) return;
       visitorTrackedRef.current = true;
+      setNeedsVisitorFallback(false);
       setVisitorInfo({
         visitorNumber: data.visitorNumber,
         totalCount: Number(data.totalCount) || data.visitorNumber,
@@ -266,35 +266,28 @@ export default function App() {
         windowEnd: typeof data.windowEnd === 'string' ? data.windowEnd : '',
       });
       setVisitorModalOpen(true);
-    };
+    },
+    []
+  );
 
-    const runFirestoreFallback = async () => {
-      if (cancelled || visitorTrackedRef.current || awaitingCloudData) return;
-      const snap = latestStateRef.current;
-      const today = parseLocalDateISO(nowDateKey) || new Date();
-      const cycle = resolveWeeklyCycleInfo(
-        snap.sessions,
-        snap.activeSessionId,
-        snap.settings.autoSwitchByDate !== false,
-        today,
-        AUTO_SWITCH_LEAD_DAYS
-      );
-      if (!cycle) return;
-      const fallbackRes = await trackWeeklyVisitViaFirestore(roomId, cycle);
-      if (fallbackRes && fallbackRes.visitorNumber >= 1) {
-        applyResult(fallbackRes);
-      }
-    };
+  useEffect(() => {
+    let cancelled = false;
+    let retryTimer: number | null = null;
+    let activeAbort: AbortController | null = null;
 
     const runTrack = async (attempt: number) => {
       if (cancelled || visitorTrackedRef.current) return;
       let shouldFallbackImmediately = false;
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      activeAbort = controller;
+      const timeoutId = controller ? window.setTimeout(() => controller.abort(), 4000) : null;
       try {
         const res = await fetch('/api/visit', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           cache: 'no-store',
           body: JSON.stringify({roomId, todayISO: nowDateKey}),
+          signal: controller?.signal,
         });
         const contentType = (res.headers.get('content-type') || '').toLowerCase();
         if (res.status === 404 || res.status === 405 || !contentType.includes('application/json')) {
@@ -308,21 +301,32 @@ export default function App() {
             typeof data.visitorNumber === 'number' &&
             data.visitorNumber >= 1
           ) {
-            applyResult(data);
+            applyVisitorTrackResult(data);
             return;
           }
         }
-      } catch {
-        // Retry once on transient network error, then fall back to Firestore directly
+      } catch (err) {
+        if (controller?.signal.aborted) {
+          shouldFallbackImmediately = true;
+        }
+        if (shouldFallbackImmediately || attempt >= 1) {
+          console.warn(
+            'Visitor /api/visit unavailable, falling back to Firestore:',
+            err instanceof Error ? err.message : String(err)
+          );
+        }
+      } finally {
+        if (timeoutId !== null) window.clearTimeout(timeoutId);
+        if (activeAbort === controller) activeAbort = null;
       }
       if (cancelled || visitorTrackedRef.current) return;
       if (shouldFallbackImmediately || attempt >= 1) {
-        await runFirestoreFallback();
+        setNeedsVisitorFallback(true);
         return;
       }
       retryTimer = window.setTimeout(() => {
         void runTrack(attempt + 1);
-      }, 450);
+      }, 400);
     };
 
     void runTrack(0);
@@ -330,6 +334,7 @@ export default function App() {
     const handlePageShow = (event: PageTransitionEvent) => {
       if (event.persisted && !cancelled) {
         visitorTrackedRef.current = false;
+        setNeedsVisitorFallback(false);
         void runTrack(0);
       }
     };
@@ -338,9 +343,45 @@ export default function App() {
     return () => {
       cancelled = true;
       if (retryTimer !== null) window.clearTimeout(retryTimer);
+      if (activeAbort) activeAbort.abort();
       window.removeEventListener('pageshow', handlePageShow);
     };
-  }, [roomId, nowDateKey, awaitingCloudData]);
+  }, [roomId, nowDateKey, applyVisitorTrackResult]);
+
+  useEffect(() => {
+    if (!needsVisitorFallback || awaitingCloudData || visitorTrackedRef.current) return;
+    let cancelled = false;
+
+    const runFallback = async () => {
+      try {
+        const snap = latestStateRef.current;
+        const today = parseLocalDateISO(nowDateKey) || new Date();
+        const cycle = resolveWeeklyCycleInfo(
+          snap.sessions,
+          snap.activeSessionId,
+          snap.settings.autoSwitchByDate !== false,
+          today,
+          AUTO_SWITCH_LEAD_DAYS
+        );
+        if (!cycle) return;
+        const fallbackRes = await trackWeeklyVisitViaFirestore(roomId, cycle);
+        if (cancelled || visitorTrackedRef.current) return;
+        if (fallbackRes && fallbackRes.visitorNumber >= 1) {
+          applyVisitorTrackResult(fallbackRes);
+        }
+      } catch (err) {
+        console.warn(
+          'Visitor fallback execution error:',
+          err instanceof Error ? err.message : String(err)
+        );
+      }
+    };
+
+    void runFallback();
+    return () => {
+      cancelled = true;
+    };
+  }, [needsVisitorFallback, awaitingCloudData, roomId, nowDateKey, applyVisitorTrackResult]);
 
   const handleCloseVisitorModal = useCallback(() => {
     setVisitorModalOpen(false);
