@@ -1,7 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Users, X} from 'lucide-react';
 import {ThemePalette} from '../types/roster';
-import {formatShortMonthDay} from '../utils/schedule';
 
 export interface VisitorTrackResult {
   visitorNumber: number;
@@ -23,7 +22,7 @@ interface VisitorWelcomeModalProps {
   onClose: () => void;
 }
 
-const DEFAULT_AUTO_DISMISS_MS = 3000;
+const DEFAULT_AUTO_DISMISS_MS = 5000;
 
 export const VisitorWelcomeModal: React.FC<VisitorWelcomeModalProps> = ({
   info,
@@ -52,11 +51,6 @@ export const VisitorWelcomeModal: React.FC<VisitorWelcomeModalProps> = ({
     const timer = window.setTimeout(() => onCloseRef.current(), autoDismissMs);
     return () => window.clearTimeout(timer);
   }, [isPaused, autoDismissMs]);
-
-  const startLabel = info.windowStart ? formatShortMonthDay(info.windowStart) : '';
-  const endLabel = info.windowEnd ? formatShortMonthDay(info.windowEnd) : '';
-  const periodText =
-    startLabel && endLabel ? `${startLabel} – ${endLabel}` : info.sessionName || '当前展示周期';
 
   return (
     <div
@@ -128,8 +122,6 @@ export const VisitorWelcomeModal: React.FC<VisitorWelcomeModalProps> = ({
           </p>
 
           <p className="text-[11px] leading-relaxed mt-3 tabular-nums" style={{color: theme.textMuted}}>
-            统计周期：{periodText}
-            <br />
             同一 IP 仅计一次{!info.isNewVisitor ? '（本次未重复计数）' : ''}
           </p>
 

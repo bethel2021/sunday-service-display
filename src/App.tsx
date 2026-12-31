@@ -2233,7 +2233,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Weekly unique visitor welcome modal (3s auto-close in both normal and pure screen modes) */}
+      {/* Weekly unique visitor welcome modal (5s auto-close in both normal and pure screen modes) */}
       {visitorModalOpen && visitorInfo && !editorOpen && !settingsOpen && (
         <VisitorWelcomeModal
           info={visitorInfo}
